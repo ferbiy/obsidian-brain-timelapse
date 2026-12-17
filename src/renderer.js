@@ -3,7 +3,7 @@ function makeScene(canvas, graph, quality, style, force2D=false, exportSize=null
   if(style==='flat')return makeFlatScene(canvas,graph,quality,exportSize);
   const planar=planarStyle(style),stars=style==='constellation',quiet=style!=='wow';
   let panX=0,panY=0;
-  let edges,events,poses,colors,sample,spacing,bounds;
+  let edges,events,poses,colors,sample,spacing,bounds,energy;
   const H=1080, focal=1530, TAU=2*Math.PI;
   let W,ox,oy,pad,selection=-1,angles=null,zoom=1,view,frozen;
   const {sin,cos,sqrt,max,min,pow}=Math;
@@ -41,8 +41,9 @@ function makeScene(canvas, graph, quality, style, force2D=false, exportSize=null
     }));
     poses=new Float32Array(512*Math.ceil(events.length/128));
     colors=new Float32Array(poses.length);
-    sample=motionTrack(next,3);
+    sample=motionTrack(next,3,style);
     spacing=screenSpacing(events.length);
+    energy=new Float32Array(events.length);
     bufferSeed=state;
     engine?.uploadGraph?.();
     setColors(next.groups);
@@ -59,7 +60,16 @@ function makeScene(canvas, graph, quality, style, force2D=false, exportSize=null
     }
     bounds=sample(t,count);
     for(let i=0;i<count;i++)for(let d=0;d<3;d++)poses[4*i+d]=.004*bounds.coords[i*3+d];
-    while(links<edges.length && edges[links][1]<count) links++;
+    while(links<edges.length && events[edges[links][1]].linkT<=t) links++;
+    if(!quiet){
+      energy.fill(0,0,count);
+      for(let j=links-1;j>=0;j--){
+        const [a,b]=edges[j],age=t-events[b].linkT;
+        if(age>1.5)break;
+        const wave=sin(age*Math.PI*2.7)*sin(age*Math.PI/1.5);
+        energy[a]+=wave;energy[b]+=wave;
+      }
+    }
     Object.assign(frame,{t,count,links,late:clamp(count/1500),activity:clamp(recent/25),wave:clamp(recent/18)*(.5+.5*cos(t*5))});
   }
   function basis([yaw,pitch,roll]){
@@ -77,10 +87,10 @@ function makeScene(canvas, graph, quality, style, force2D=false, exportSize=null
     if(frozen)return frozen.view;
     const r=basis(planar?[0,0,0]:angles||flight(t));
     if(angles)return {r,eye:angles.eye,focus:angles.eye[2]};
-    const fit=min((W-pad)*.89/bounds.width,H*.71/bounds.height);
+    const fit=min((W-pad)*.76/bounds.width,H*.67/bounds.height);
     const eye=[.004*bounds.x,.004*bounds.y,.004*focal/fit];
     if(planar)return {r,eye,fit:fit/.004/zoom};
-    eye[2]+=.004*(bounds.depth+.07*bounds.height);
+    eye[2]+=.004*(bounds.depth*.55+.025*bounds.height);
     return {r,eye,focus:eye[2]};
   }
   function spaceProjection(){
@@ -90,10 +100,13 @@ function makeScene(canvas, graph, quality, style, force2D=false, exportSize=null
       const p=proj(rotation,poses[j],poses[j+1],poses[j+2]);
       const depth=view.eye[2]-p[2];
       const f=planar?view.fit:focal/max(.055,depth);
-      x[i]=ox+panX+f*(p[0]-view.eye[0]);
-      y[i]=oy+panY-f*(p[1]-view.eye[1]);
-      const size=flatRadius(n)*.004*f*(stars?.69:planar?.82:quiet?.92:1.);
-      r[i]=depth<=.055 && !planar?0:min(13,size)*(.55+.45*clamp(poses[j+3]*4));
+      const dx=f*(p[0]-view.eye[0]),dy=f*(p[1]-view.eye[1]);
+      const z=frozen?.zoom??zoom;
+      const lens=rimScale(dx*z,dy*z,(W-pad)*.48,H*.376);
+      x[i]=ox+panX+dx*lens;
+      y[i]=oy+panY-dy*lens;
+      const size=flatRadius(n)*.004*f*(stars?.79:planar?.82:quiet?.82:.87);
+      r[i]=depth<=.055 && !planar?0:min(13,size)*(.55+.45*clamp(poses[j+3]*4))*(1+.27*clamp(energy[i],-.6,1.3));
     }
     spacing.separate(frame.count);
     for(let i=0;i<frame.count;i++){
@@ -193,7 +206,7 @@ function makeScene(canvas, graph, quality, style, force2D=false, exportSize=null
       if(quiet){
         const hub=max(from.degree,to.degree);
         const strength=from.ring||to.ring?.06:max(.07,.22*sqrt(12/max(12,hub)));
-        synapses.push(a,b,0,0,0,0,0,strength*contrast,0,0,0,rand()*.11,0,0,0,0,0);
+        synapses.push(a,b,0,0,0,0,0,strength*contrast,0,0,0,to.linkT-to.t,0,0,0,0,0);
         continue;
       }
       const axis=norm(add(to.pos,mul(from.pos,-1))),d=dist(from.pos,to.pos);
@@ -211,7 +224,7 @@ function makeScene(canvas, graph, quality, style, force2D=false, exportSize=null
         c2=add(mul(bend,.35),[.11*to.pos[1],.084*d,-.075*cos(to.pos[1]*3)]);
       }
       const intensity=ring?.042:max(.095,.33*sqrt(9/max(hub,9)));
-      const delay=rand()*(ring?1.38:hub>25?.36:.085);
+      const delay=to.linkT-to.t;
       synapses.push(a,b,rand()*TAU,ring?.44:.48+rand()*.38,...c1,intensity*contrast,...c2,delay,
         +ring,0,0,0,0);
     }
@@ -444,7 +457,7 @@ function makeScene(canvas, graph, quality, style, force2D=false, exportSize=null
     previousSize=size;
     quality=nextQuality;
     W=H*w/h;
-    pad=exportSize?exportSize.pad:w>640 ? min(W*.29,260*H/h) : 0;
+    pad=exportSize?exportSize.pad:w>640 ? min(W*.29,286*H/h) : 0;
     ox=(W+pad)/2;
     oy=H*(w>640?.48:.49);
     const scale=exportSize?exportSize.height/H:min(nextQuality==='high'?2:1, (nextQuality==='high'?1920:1080)/max(w,h),
@@ -506,7 +519,7 @@ function makeScene(canvas, graph, quality, style, force2D=false, exportSize=null
   }
   return {place,paint,pick,orbit,resize,dispose,setColors,setGraph,contextLost,contextRestored,
     get mode(){return engine.mode;},
-    cameraState(){return {kind:planar?'ink':'orbit',view,panX,panY};},
+    cameraState(){return {kind:planar?'ink':'orbit',view,panX,panY,zoom};},
     freeze(state,t){
       frozen=null;panX=panY=0;
       if(!state)return;

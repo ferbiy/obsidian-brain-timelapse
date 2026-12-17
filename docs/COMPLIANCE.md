@@ -11,7 +11,7 @@ Sources include the [manifest reference](https://docs.obsidian.md/Reference/Mani
 | Required manifest fields and types | Root `manifest.json` includes name, ID, version, minimum app version, author, description and a boolean desktop flag. |
 | Identifier syntax and folder match | `brain-timelapse` contains lowercase Latin letters and a hyphen, omits the product name and has no plugin suffix. The installer and fixtures use that directory name. |
 | Short descriptive name | Brain timelapse uses English, Basic Latin and sentence case. It contains no restricted product terms, core feature name on its own, prohibited language, special characters or emoji. Check name and ID availability at submission. |
-| Semantic version | `0.1.0` uses three numeric components. Root `versions.json` maps it to `1.5.0`. |
+| Semantic version | `0.3.0` uses three numeric components. Root `versions.json` maps it to `1.5.0`. |
 | Minimum version | The requested floor is 1.5.0. The plugin uses imperative settings and standard view, vault and metadata APIs. Test on that release and a current desktop release before publishing. |
 | Author, support and funding links | The manifest identifies the author and links to the author’s GitHub profile. No donations or funding field. |
 | Short description | Starts with an action, stays below 250 characters, uses sentence case, ends with a period and omits boilerplate, emoji and unusual punctuation. |
@@ -61,5 +61,5 @@ See the [developer policies](https://docs.obsidian.md/community-directory/develo
 | License and attribution | MIT license and `THIRD_PARTY.md` included. The owner should verify rights to the supplied scene source before publication. |
 | Trademarks and forks | Independent plugin in a new repository, with no claimed Obsidian affiliation. The source adapts the owner's scene, not another community plugin. No fork exception is being requested. |
 | Repository prerequisites | Root README, manifest, license, source and release assets are present. Only synthetic screenshots are intended for public use. |
-| Public release | The repository includes a release workflow. The local bundle is under `release/0.1.0/`. Test the desktop download and codec choices before publishing the export feature. |
+| Public release | The repository includes a release workflow. The local bundle is under `release/0.3.0/`. Test the desktop download and codec choices before publishing the export feature. |
 | Directory review | Pending owner action. Sign in to the community directory, link the owning GitHub account, check name and ID uniqueness and submit the repository. Address scanner or reviewer feedback and publish incremented releases as needed. No upload or submission was performed here. |

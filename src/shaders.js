@@ -193,6 +193,7 @@ void main(){
  tint=mix(noteColor(ids.x),noteColor(ids.y),smoothstep(.13,.87,u));
  float alpha=ctrl.w*max(matchTopic(ids.x),matchTopic(ids.y));
  if(dendrite)alpha*=pow(h,.68)*(1.-.33*late);
+ else alpha+=.25*flash*max(matchTopic(ids.x),matchTopic(ids.y));
  if(ring>.5)alpha*=mix(1.,.51,late);
  pulse=vec4(u,head,wave,relay);
  shape=vec4(side*fringe,w,fringe,alpha);
@@ -399,8 +400,8 @@ void main(){
   float r=noteRadius(info.x);
   float bright=(.89+.08*sin(time*1.6+phase))*(.63+.37*depth);
   bright*=mix(1.,mix(1.,.73,late),info.w);
-  dye=noteColor(info.x)*matchTopic(info.x)*mix(bright,1.,stars);
-  flare=stars*smoothstep(2.7,4.1,info.y)*(.83+.17*sin(phase+time*1.4));
+  dye=noteColor(info.x)*matchTopic(info.x)*mix(bright,.85+.4*pow(.5+.5*sin(time*1.9+phase),4.),stars);
+  flare=stars*smoothstep(2.7,4.1,info.y)*(.72+.28*sin(phase+time*1.7));
   style=vec4(info.z,pulse,crest,matchTopic(info.x));
   gl_Position=clip(project(v),v.z);
   gl_PointSize=clamp(r*16.*scale,6.,256.);
@@ -412,7 +413,7 @@ void main(){
   vec2 q=(gl_PointCoord-.5)*16.;
   float r=length(q);
   if(r>8.)discard;
-  float halo=(.31*exp(-r*r*.42)+.066*exp(-r*r*.063))*(1.-smoothstep(5.,8.,r));
+  float halo=(.25*exp(-r*r*.48)+.043*exp(-r*r*.073))*(1.-smoothstep(5.,8.,r));
   float aa=max(.075,fwidth(r)*.65);
   float disk=1.-smoothstep(.88-aa,.92+aa,r);
   float ring=smoothstep(.57-aa,.57+aa,r)*(1.-smoothstep(1.-aa,1.+aa,r));
@@ -452,7 +453,8 @@ void main(){
   gl_Position=clip(mix(from,to,u)+side*perp/scale,min(p.z,q.z));
   float lit=max(matchTopic(ids.x),matchTopic(ids.y));
   tint=mix(noteColor(ids.x),noteColor(ids.y),u)*ctrl.w*lit;
-  flow=vec3((b.w-tip.w)*2.2-u,side,lit);
+  flow=vec3((b.w-tip.w)*1.6-u,side,lit);
+  tint+=noteColor(ids.y)*.45*exp(-max(0.,b.w-tip.w)*2.4)*lit;
 }`;
 const quietLinkFS=`
 in vec3 tint;

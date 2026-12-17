@@ -37,7 +37,7 @@ async function runWorker(input,signal,progress){
   if(signal.aborted)return null;
   let url,worker,cancel;
   try {
-    const code=[flatRadius,packFrame,unpackFrame,motionSlots,motionSteps].join('\n')+
+    const code=[flatRadius,packFrame,unpackFrame,motionSteps].join('\n')+
       '\nself.onmessage='+workerMain.toString();
     url=URL.createObjectURL(new Blob([code],{type:'text/javascript'}));
     worker=new Worker(url);

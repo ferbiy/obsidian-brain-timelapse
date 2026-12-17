@@ -145,9 +145,11 @@ function timing(nodes, edges) {
   const months = [];
   let t = 0, i = 0;
   for (let m=first; m<=last; m++) {
-    months.push({year:Math.floor(m/12), index:m%12, t});
+    months.push({year:Math.floor(m/12), index:m%12, t:t*56.5/58});
     while (i<nodes.length && month(nodes[i])===m) {
-      nodes[i].t = t;
+      // Give both endpoints time to enter before engaging their springs.
+      nodes[i].t = t*56.5/58;
+      nodes[i].linkT = nodes[i].t+1.25;
       t += 50 * weights[i++] / total;
     }
     t += 8/(last-first+1);

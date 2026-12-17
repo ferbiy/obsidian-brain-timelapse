@@ -1,8 +1,16 @@
 # Brain timelapse
 
-![Six seconds of growth in Classic, with new notes joining moving clusters](docs/media/hero.gif)
+![Growth in Classic, with new notes joining moving clusters](docs/media/hero.gif)
 
 Watch a vault grow from its earliest note to its current graph. This independent desktop plugin for Obsidian draws each Markdown note and its links as they appear. Choose from five styles, scroll to zoom, or click a point to open the note in a new tab.
+
+## Watch a link pull two notes together
+
+New notes fly out from a linked neighbour. When a link appears, its two endpoints pull toward each other and carry nearby notes along. Groups can drift together or separate. Drag the slider back to the same moment to see the same layout.
+
+[![Flat graph and a close-up of two outlined notes moving together](docs/media/link-pull.jpg)](docs/motion/link-pull.mp4)
+
+[Watch the eight-second close-up](docs/motion/link-pull.mp4). The left panel shows the whole graph. The fixed crop on the right follows one link as its endpoints move from 276 to 48 pixels apart in two seconds. All media here uses the same synthetic vault of 1,500 invented notes in an offline Chromium test host.
 
 ## Export a video
 
@@ -17,27 +25,19 @@ Select **Export video** in the graph toolbar or run **Export timelapse as video*
 
 The plugin renders each frame locally with WebCodecs. It produces a silent H.264 MP4 when the desktop encoder supports it and otherwise tries VP9 WebM. Available formats depend on your Obsidian desktop installer and hardware. Long, high-resolution videos need more memory and can take longer than their playback time.
 
-## Watch the graph move
-
-New notes start near a linked neighbour or their group. As links appear, they pull nearby notes together. Groups shift to make room, and the camera follows the growing graph. Drag the slider back to the same moment to see the same layout.
-
-| [Classic · watch the six-second clip](docs/motion/classic.mp4) | [Flat · watch the six-second clip](docs/motion/flat.mp4) |
-| --- | --- |
-| ![Classic at 26 seconds](docs/media/classic.png) | ![Flat at 26 seconds](docs/media/flat.png) |
-
-Both clips cover seconds 24–30 of the same timeline. All images and videos here use 1,500 invented notes in an offline Chromium test host.
-
 ## Choose a style
 
 Use the **Style** menu in the tab or **Settings → Brain timelapse**. Switching styles keeps the current time, playback state and highlighted group. All five use the same timeline. Flat computes and saves its own 2D animation on first use. The other four styles share a 3D layout. The choice is saved for the vault.
 
-| Style | Appearance | Early | Mid-growth | Final |
+Select a style name to watch the same eight seconds of growth in each style.
+
+| Eight-second clip | Motion | Early | Mid-growth | Final |
 | --- | --- | --- | --- | --- |
-| **Classic** (default) | Soft points of light, thin links and a slow orbit | [8s](docs/styles/classic-1.png) | [30s](docs/styles/classic-2.png) | [60s](docs/styles/classic-3.png) |
-| **Flat** | Separated 2D clusters in your Obsidian theme | [8s](docs/styles/flat-v2-1.png) | [30s](docs/styles/flat-v2-2.png) | [60s](docs/styles/flat-v2-3.png) |
-| **Constellation** | Crisp stars and hairline links against a deep night sky | [8s](docs/styles/constellation-1.png) | [30s](docs/styles/constellation-2.png) | [60s](docs/styles/constellation-3.png) |
-| **Ink** | Muted colors and fine pen strokes on light or dark paper | [8s](docs/styles/ink-1.png) | [30s](docs/styles/ink-2.png) | [60s](docs/styles/ink-3.png) |
-| **Wow** | Glowing fibers, light pulses and a sweeping camera | [8s](docs/styles/wow-1.png) | [30s](docs/styles/wow-2.png) | [60s](docs/styles/wow-3.png) |
+| [**Classic**](docs/motion/classic.mp4) (default) | Softly floating points and a slow orbit | [8s](docs/styles/classic-1.png) | [30s](docs/styles/classic-2.png) | [60s](docs/styles/classic-3.png) |
+| [**Flat**](docs/motion/flat.mp4) | Springy movement and a slight rebound in 2D | [8s](docs/styles/flat-v2-1.png) | [30s](docs/styles/flat-v2-2.png) | [60s](docs/styles/flat-v2-3.png) |
+| [**Constellation**](docs/motion/constellation.mp4) | Slow drift and twinkling stars | [8s](docs/styles/constellation-1.png) | [30s](docs/styles/constellation-2.png) | [60s](docs/styles/constellation-3.png) |
+| [**Ink**](docs/motion/ink.mp4) | Fine pen strokes draw each new connection | [8s](docs/styles/ink-1.png) | [30s](docs/styles/ink-2.png) | [60s](docs/styles/ink-3.png) |
+| [**Wow**](docs/motion/wow.mp4) | Pulses run along new links and light up their endpoints | [8s](docs/styles/wow-1.png) | [30s](docs/styles/wow-2.png) | [60s](docs/styles/wow-3.png) |
 
 [![Five graph styles at three moments in the same synthetic vault](docs/styles/sheet.jpg)](docs/styles/sheet.jpg)
 
@@ -49,7 +49,7 @@ Requires Obsidian desktop 1.5.0 or later. [Інструкція українсь
 
 ### Manual installation
 
-1. Download the three files from a release or use the included [0.1.0 bundle](release/0.1.0/).
+1. Download the three files from a release or use the included [0.3.0 bundle](release/0.3.0/).
 2. Create `<vault>/.obsidian/plugins/brain-timelapse/`. Copy `main.js`, `manifest.json`, and `styles.css` directly into it. If you use a custom configuration folder, substitute it for `.obsidian`.
 3. Reload Obsidian. Under **Settings → Community plugins**, allow community plugins if needed and enable **Brain timelapse**.
 4. Click the orbit icon in the ribbon or run **Open graph timelapse** from the command palette.
@@ -69,7 +69,7 @@ The first layout waits for Obsidian’s metadata and link index. A progress bar 
 
 ## How dates and links work
 
-The timeline reconstructs growth from today's notes and resolved links. It cannot recover deleted files, past edits, or the day a link was written. Each distinct pair appears when both endpoints exist in the timeline. Repeated links, opposite directions, links to attachments, unresolved targets and self-links do not add extra edges.
+The timeline reconstructs growth from today's notes and resolved links. It cannot recover deleted files, past edits, or the day a link was written. For playback, a link appears 1.25 seconds after its newer note enters on the default 60-second timeline. This short delay makes the pull visible and scales with the playback duration. Repeated links, opposite directions, links to attachments, unresolved targets and self-links do not add extra edges.
 
 Only valid calendar days from 2000-01-01 through today count. The first matching source wins.
 
@@ -106,9 +106,9 @@ node tests/smoke.cjs
 node tests/motion.cjs
 ```
 
-The build also writes the three release assets to `release/0.1.0/`. The generator creates disposable `test-vault`, `test-vault-tiny` and `test-vault-empty` folders with the plugin enabled. Rerunning overwrites generated examples and their plugin configuration. Keep personal notes out of those folders.
+The build also writes the three release assets to `release/0.3.0/`. The generator creates disposable `test-vault`, `test-vault-tiny` and `test-vault-empty` folders with the plugin enabled. Rerunning overwrites generated examples and their plugin configuration. Keep personal notes out of those folders.
 
-With an existing Playwright installation and its Chromium browser, run the offline tests below. The first refreshes the three Classic screenshots. The second compares the same graph across all five styles and rebuilds the stills and labelled sheets in `docs/styles/`. Use `node tests/styles.cjs --flat` to refresh only the new Flat images and the before/after sheet. The original `flat-1.png` through `flat-3.png` are the fixed baseline. The motion check compares screenshots after seeking and measures projected overlaps and movement. The documentation renderer uses local FFmpeg for the README motion clips and GIF. The export tests use `ffprobe` to verify the plugin’s video and exercise the MP4 muxer with a synthetic H.264 keyframe. The plugin itself uses neither tool. Set `TEST_4K=1` for the optional 4K download check on supported devices.
+With an existing Playwright installation and its Chromium browser, run the offline tests below. The first refreshes the three Classic screenshots. The second compares the same graph across all five styles and rebuilds the stills and labelled sheets in `docs/styles/`. Use `node tests/styles.cjs --flat` to refresh only the new Flat images and the before/after sheet. The original `flat-1.png` through `flat-3.png` are the fixed baseline. The motion check compares screenshots after seeking and measures projected overlaps and movement. The documentation renderer uses local FFmpeg for five style clips, the link close-up and the README GIF. The export tests use `ffprobe` to verify the plugin’s video and exercise the MP4 muxer with a synthetic H.264 keyframe. The plugin itself uses neither tool. Set `TEST_4K=1` for the optional 4K download check on supported devices.
 
 ```sh
 export PLAYWRIGHT_PATH=/path/to/node_modules/playwright

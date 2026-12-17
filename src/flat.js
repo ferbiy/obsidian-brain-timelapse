@@ -4,7 +4,7 @@ function makeFlatScene(canvas,graph,quality,output){
   const win=canvas.ownerDocument.defaultView;
   const frame={t:0,count:0,links:0};
   let nodes,edges,groups,sample,spacing,rect,fit,scale,ox,oy,background,line,accent;
-  let frozen,panX=0,panY=0,zoom=1,selection=-1,hoverGroup=-1,hoverNode=-1;
+  let frozen,bounds,panX=0,panY=0,zoom=1,selection=-1,hoverGroup=-1,hoverNode=-1;
   function refreshTheme(){
     const css=win.getComputedStyle(canvas);
     const token=(name,fallback)=>css.getPropertyValue(name).trim()||fallback;
@@ -48,15 +48,15 @@ function makeFlatScene(canvas,graph,quality,output){
     sample=motionTrack(next,2);
     spacing=screenSpacing(next.nodes.length);
     nodes=next.nodes.map((n,i)=>({
-      i,r:flatRadius(n)*(n.ring?.94:.85),t:n.t,approx:n.approx,group:indices.get(n.group),title:n.title,path:n.path
+      i,r:flatRadius(n)*(n.ring?.94:.84),t:n.t,linkT:n.linkT,approx:n.approx,group:indices.get(n.group),title:n.title,path:n.path
     }));
     edges=next.edges;
     hoverNode=hoverGroup=-1;
     resize(quality);
   }
   function project(){
-    const bounds=sample(frame.t,frame.count);
-    fit=Math.min(rect.w/bounds.width,rect.h/bounds.height,3)*.95;
+    bounds=sample(frame.t,frame.count);
+    fit=Math.min(rect.w/bounds.width,rect.h/bounds.height,4.5)*.775;
     scale=fit/zoom;
     ox=rect.left+rect.w/2+panX-bounds.x*scale;
     oy=rect.top+rect.h/2+panY-bounds.y*scale;
@@ -68,8 +68,11 @@ function makeFlatScene(canvas,graph,quality,output){
     }
     for(let i=0;i<frame.count;i++){
       const n=nodes[i];
-      spacing.x[i]=ox+bounds.coords[i*3]*scale;
-      spacing.y[i]=oy+bounds.coords[i*3+1]*scale;
+      const x=bounds.coords[i*3],y=bounds.coords[i*3+1];
+      const cx=frozen?.x??bounds.x,cy=frozen?.y??bounds.y;
+      const lens=rimScale((x-cx)*(frozen?.fit??fit),(y-cy)*(frozen?.fit??fit),rect.w*.477,rect.h*.477);
+      spacing.x[i]=ox+(cx+(x-cx)*lens)*scale;
+      spacing.y[i]=oy+(cy+(y-cy)*lens)*scale;
       spacing.r[i]=Math.min(13,n.r*scale)*(.42+.58*clamp((frame.t-n.t)*5));
     }
     spacing.separate(frame.count);
@@ -104,11 +107,11 @@ function makeFlatScene(canvas,graph,quality,output){
       const [a,b]=edges[i],p=nodes[a],q=nodes[b];
       const related=focus?(a===focus.i || b===focus.i):group>=0 && (p.group===group || q.group===group);
       if(related){neighbors.add(a);neighbors.add(b);}
-      const age=frame.t-q.t;
-      if(!filtered && age<.64){
+      const age=frame.t-q.linkT;
+      if(!filtered && age<1.10){
         c.strokeStyle=groups[q.group].color;
         c.lineWidth=1.2;
-        c.globalAlpha=(.1+.5*(1-age/.64)**2)*Math.sqrt(density);
+        c.globalAlpha=(.1+.67*(1-age/1.10)**2)*Math.sqrt(density);
         c.beginPath();c.moveTo(p.px,p.py);c.lineTo(q.px,q.py);c.stroke();
       }else{
         const path=related?lit:p.group===q.group?local:cross;
@@ -145,7 +148,7 @@ function makeFlatScene(canvas,graph,quality,output){
     frame.t=time;
     let count=0,links=0;
     while(count<nodes.length && nodes[count].t<=time)count++;
-    while(links<edges.length && edges[links][1]<count)links++;
+    while(links<edges.length && nodes[edges[links][1]].linkT<=time)links++;
     frame.count=count;frame.links=links;
     project();
     return frame;
@@ -159,7 +162,7 @@ function makeFlatScene(canvas,graph,quality,output){
   return {
     cameraState(){
       const h=canvas.clientHeight;
-      return {kind:'flat',scale:scale/h,dx:(ox-(rect.left+rect.right)/2)/h,dy:(oy-(rect.top+rect.bottom)/2)/h};
+      return {kind:'flat',x:bounds.x,y:bounds.y,fit:fit*1080/h,scale:scale/h,dx:(ox-(rect.left+rect.right)/2)/h,dy:(oy-(rect.top+rect.bottom)/2)/h};
     },
     freeze(state,t){
       frozen=null;

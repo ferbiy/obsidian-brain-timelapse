@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.0
+
+- Replaced fixed group positions with a force simulation. New links pull visible notes and their neighbours together, even across groups.
+- Framed the dense core more closely and kept distant notes near the edge of the view.
+- Gave each style distinct movement, from Flat’s spring response to Ink’s drawn strokes and Wow’s pulses.
+- Added motion and density checks, five eight-second clips and a close-up of a link forming.
+
 ## 0.2.0
 
 - Added local MP4 or WebM export with a date range, duration, resolution, frame rate, style, camera and privacy preview. Downloads are the default. Saving a new video in a vault folder requires an explicit selection.

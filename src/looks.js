@@ -118,17 +118,21 @@ function drawingSurface(canvas,style,frame,scene) {
       const [a,b]=edges[i],p=pts[a],q=pts[b];
       if(!p||!q)continue;
       const active=selection<0||events[b].category===selection||events[a].category===selection;
-      const age=frame.t-events[b].t;
+      const age=frame.t-events[b].linkT;
       const weight=events[a].category===events[b].category?.68:.22;
-      c.globalAlpha=opacity*weight*density*(active?1:.08)*(events[b].ring?.48:1)*clamp(age*4);
+      const fresh=clamp(1-age/1.26);
+      c.globalAlpha=(opacity*weight*density+.57*fresh*fresh)*(active?1:.08)*(events[b].ring?.48:1)*clamp(age*10);
+      c.lineWidth=ink?.84+1.26*fresh:stars?.65:wow?1.35:1;
       if(!ink)c.strokeStyle=events[b].hex;
       c.beginPath();c.moveTo(p[0],p[1]);
       if(wow){
         c.quadraticCurveTo((p[0]+q[0])*.5+14,(p[1]+q[1])*.5-23,q[0],q[1]);
-      }else if(ink && !simplify){
-        const bend=Math.sin(i*37.27)*.036;
-        c.quadraticCurveTo((p[0]+q[0])*.5+(q[1]-p[1])*bend,
-          (p[1]+q[1])*.5+(p[0]-q[0])*bend,q[0],q[1]);
+      }else if(ink){
+        // Draw the exact leading section of the quadratic pen stroke.
+        const u=clamp(age/.57),v=1-u,bend=Math.sin(i*37.27)*.056;
+        const x=(p[0]+q[0])*.5+(q[1]-p[1])*bend,y=(p[1]+q[1])*.5+(p[0]-q[0])*bend;
+        c.quadraticCurveTo(v*p[0]+u*x,v*p[1]+u*y,
+          v*v*p[0]+2*v*u*x+u*u*q[0],v*v*p[1]+2*v*u*y+u*u*q[1]);
       }else c.lineTo(q[0],q[1]);
       c.stroke();
     }

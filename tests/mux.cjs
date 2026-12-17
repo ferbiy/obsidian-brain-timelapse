@@ -21,13 +21,13 @@ async function run(){
   const [avc,vp9]=await videoConfigs(mock,720,30);
   assert.ok(avc.codec.startsWith('avc1') && vp9.codec.startsWith('vp09'));
   assert.deepEqual(await videoConfigs({},720,30),[]);
-  const mux=videoMuxer({...avc,width:960,height:600});
+  const mux=videoMuxer(avc);
   for(let i=0;i<3;i++)mux.add({type:'key',timestamp:Math.round(1e6*i/30),byteLength:packet.length,copyTo:a=>a.set(packet)},
     i?{}:{decoderConfig:{description}});
   const file=await mux.finish(3).arrayBuffer();
   const [stream]=probe('pipe:0',['-count_frames','-show_streams'],Buffer.from(file)).streams;
   assert.equal(stream.codec_name,'h264');
-  assert.equal(stream.width,960);assert.equal(stream.height,600);
+  assert.equal(stream.width,1280);assert.equal(stream.height,720);
   assert.equal(+stream.nb_read_frames,3);assert.equal(+stream.duration,.1);
   console.log('AVC sample table and decoder configuration passed');
   const signal=new AbortController().signal;
