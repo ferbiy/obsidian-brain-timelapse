@@ -75,7 +75,7 @@ function createPlayer(root, graph, settings, openNote, previous={}, changeStyle,
   }
   scene.select(selected);
   let fallback=!planar && scene.mode==='Canvas 2D';
-  canvas.setAttribute('aria-label',planar?tr('Drag to pan, scroll to zoom, click a note to open it','Тягніть для переміщення, прокручуйте для масштабу, натисніть на нотатку, щоб відкрити її'):tr('Drag to orbit, scroll to zoom, click a note to open it','Тягніть для обертання, прокручуйте для масштабу, натисніть на нотатку, щоб відкрити її'));
+  canvas.setAttribute('aria-label',planar?tr('Drag to pan, scroll to zoom, click a note to open it','Тягніть для переміщення, прокручуйте для масштабу, натисніть на нотатку, щоб відкрити її'):tr('Drag to orbit, Shift-drag or right-drag to pan, scroll or pinch to zoom, click a note to open it','Тягніть для обертання, з Shift або правою кнопкою для переміщення, змінюйте масштаб колесом або двома пальцями, натисніть на нотатку, щоб відкрити її'));
   const overlay=element(root,'div','overlay');
   const sidebar=element(overlay,'div','sidebar');
   const info=element(sidebar,'div','info');
@@ -111,7 +111,7 @@ function createPlayer(root, graph, settings, openNote, previous={}, changeStyle,
       return;
     }
     cameraText.textContent=free ? tr('Reset view','Скинути вигляд') : tr('Cinematic','Кінокамера');
-    label(camera,free ? tr('Resume cinematic camera','Повернути кінокамеру') : tr('Switch to free orbit','Увімкнути вільне обертання'));
+    label(camera,free ? tr('Reset view','Скинути вигляд') : tr('Switch to free orbit','Увімкнути вільне обертання'));
     camera.classList.toggle('bt-free',free);
   }
   cameraMode(false);
@@ -344,9 +344,25 @@ function createPlayer(root, graph, settings, openNote, previous={}, changeStyle,
     if(time>=60)play(false);
     else raf=win.requestAnimationFrame(tick);
   }
-  function reset() {scene.reset();cameraMode(false);}
+  // Integrate wheel input in log space. A trackpad can send several
+  // fractional events between frames. Don't repaint for every event.
+  let wheelFrame=0,pending=0,wheelX,wheelY,wheelTime;
+  function stopWheel(){
+    win.cancelAnimationFrame(wheelFrame);
+    wheelFrame=pending=0;
+  }
+  function wheelStep(now){
+    const elapsed=clamp(now-wheelTime,8,90);
+    wheelTime=now;
+    const step=Math.abs(pending)<1?pending:pending*(1-Math.exp(-elapsed/45));
+    pending-=step;
+    scene.orbit(0,0,step,wheelX,wheelY);
+    wheelFrame=pending?win.requestAnimationFrame(wheelStep):0;
+    if(!playing)draw();
+  }
+  function reset() {stopWheel();scene.reset();cameraMode(false);}
   toggle.onclick=()=>{
-    if(!playing && time>=60){time=0;reset();}
+    if(!playing && time>=60)time=0;
     play(!playing);draw();
   };
   function seek(seconds){
@@ -367,8 +383,9 @@ function createPlayer(root, graph, settings, openNote, previous={}, changeStyle,
     slow=0;scene.resize(quality);draw();
   };
   canvas.onpointerdown=e=>{
-    if(e.button!==0)return;
-    drag={x:e.clientX,y:e.clientY,moved:false};
+    if(!e.isPrimary || (e.button!==0 && e.button!==2))return;
+    stopWheel();
+    drag={x:e.clientX,y:e.clientY,moved:false,pan:e.button===2 || e.shiftKey};
     canvas.setPointerCapture(e.pointerId);
     hover=null;showHit();
   };
@@ -376,26 +393,43 @@ function createPlayer(root, graph, settings, openNote, previous={}, changeStyle,
     if(!drag){hover=[e.offsetX,e.offsetY];showHit();return;}
     const dx=e.clientX-drag.x,dy=e.clientY-drag.y;
     if(!drag.moved && Math.hypot(dx,dy)<4)return;
-    drag={x:e.clientX,y:e.clientY,moved:true};
-    scene.orbit(dx,dy);cameraMode(true);
+    drag.x=e.clientX;drag.y=e.clientY;drag.moved=true;
+    scene.orbit(dx,dy,0,undefined,undefined,drag.pan);cameraMode(true);
     if(!playing)draw();
   };
   canvas.onpointerleave=()=>{hover=null;showHit();};
   canvas.onlostpointercapture=()=>{drag=null;};
   canvas.onpointerup=e=>{
-    if(drag && !drag.moved) {
+    if(drag && !drag.moved && !drag.pan) {
       const hit=scene.pick(e.offsetX,e.offsetY);
       if(hit)openNote(hit.path);
     }
     drag=null;
   };
+  canvas.oncontextmenu=e=>e.preventDefault();
   canvas.onwheel=e=>{
     e.preventDefault();
-    scene.orbit(0,0,e.deltaY*(e.deltaMode===1?18:1),e.offsetX,e.offsetY);cameraMode(true);draw();
+    if(!e.deltaY)return;
+    const unit=e.deltaMode===1?18:e.deltaMode===2?canvas.clientHeight:1;
+    const delta=e.deltaY*unit;
+    if(planar){
+      scene.orbit(0,0,delta,e.offsetX,e.offsetY);
+      draw();return;
+    }
+    // Chromium reports pinch as ctrl+wheel in small logarithmic deltas.
+    wheelX=e.offsetX;wheelY=e.offsetY;
+    if(pending*delta<0)pending=0;
+    pending=clamp(pending+delta*(e.ctrlKey?6.25:1),-3000,3000);
+    if(!wheelFrame){
+      scene.orbit(0,0);cameraMode(true);
+      wheelTime=win.performance.now();
+      wheelFrame=win.requestAnimationFrame(wheelStep);
+    }
   };
   function setVisible(show) {
     if(disposed || show===visible)return;
     visible=show;
+    if(!show)stopWheel();
     play(playing);
     if(show){
       // Measure the populated date panel before fitting Flat.
@@ -409,6 +443,7 @@ function createPlayer(root, graph, settings, openNote, previous={}, changeStyle,
   function close() {
     if(disposed)return;
     disposed=true;
+    stopWheel();
     win.cancelAnimationFrame(raf);
     canvas.removeEventListener('webglcontextlost',contextLost);
     canvas.removeEventListener('webglcontextrestored',contextRestored);
@@ -464,7 +499,7 @@ function createPlayer(root, graph, settings, openNote, previous={}, changeStyle,
   const themeObserver=planar?new win.MutationObserver(refreshTheme):null;
   themeObserver?.observe(doc.body,{attributes:true,attributeFilter:['class','style']});
   themeObserver?.observe(doc.documentElement,{attributes:true,attributeFilter:['class','style']});
-  const player={scene,style,showPanels,adjust,close,seek,pause:()=>play(false),setGraph,recolor,setVisible,resize,refreshTheme,get graph(){return graph;},
+  const player={scene,style,showPanels,adjust,close,seek,pause:()=>{stopWheel();play(false);},setGraph,recolor,setVisible,resize,refreshTheme,get graph(){return graph;},
     state:()=>({time,playing,choice,visible,highlighted:graph.groups[selected]?.name})};
   function contextLost(e){
     e.preventDefault();

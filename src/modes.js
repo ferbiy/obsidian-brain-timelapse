@@ -6,8 +6,8 @@ function normalModes(notes,hubs){
   for(const n of notes)n.harmonic=3+n.length%4;
   const size=clamp(sqrt(7/max(1,core.length)),.26,1.65);
   const largest=max(1,...core.map(g=>g.size));
-  function project(notes,hubs,data,frame,{W,H,pad,ox,oy},view,links){
-    const scale=min((W-pad)/1920,1.04);
+  function project(notes,hubs,data,frame,{W,H,pad,ox,oy,zoom},view,links){
+    const scale=min((W-pad)/1920,1.04)/zoom;
     const fit=clamp((W-pad)/1220,.38,1);
     for(const [j,g] of hubs.entries()){
       // A central group can carry a longer fold across the open space.

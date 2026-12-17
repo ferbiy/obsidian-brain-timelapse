@@ -3,6 +3,8 @@
 ## 0.4.1
 
 - Potential is the default when no style is saved. Existing vaults keep their saved style, including Classic.
+- Potential now lets you pull back to see the whole grid, zoom into a well and orbit 360° from a low side view to directly overhead. The grid fades at its edges.
+- All six orbiting styles support smooth wheel and trackpad zoom, pinch, right-drag and Shift-drag to pan. Manual views hold through playback, replay, live edits and **Current view frozen** exports. **Reset view** resumes automatic framing.
 - Made folder and tag names smaller and gave the legend its own scrolling area between the year and playback controls.
 - Added **View panels** in the upper right, settings and commands to show or hide the toolbar and the year with its counters. Both choices persist independently of video export options.
 

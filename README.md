@@ -83,11 +83,15 @@ To update, run BRAT's command for checking beta plugin updates, or enable automa
 
 The first layout waits for Obsidian’s metadata and link index. A progress bar shows the animation being calculated. The tab opens paused on the completed graph. **Play** starts from the beginning. Drag the slider to pause at a point in history. Years with little activity pass quickly. Dense months get more time. In Flat, Constellation and Wow, bars above the slider show monthly activity, including the number of connections of notes born that month.
 
-- Hover a point to see the note title. Click to open it. Drag to pan in Flat and Ink, then use **Center** to fit the graph again. In the six orbiting styles, drag to rotate, use **Cinematic** to hold the camera still or **Reset view** to resume the orbit.
+- Hover a point to see the note title. Click to open it. In Flat and Ink, drag to pan and use **Center** to fit the graph again.
+- In the six orbiting styles, drag to rotate. Right-drag or hold **Shift** and drag to pan. Scroll or pinch over a note to zoom in. Scroll back to see the whole graph.
+- Moving the camera or clicking **Cinematic** holds the view through playback, replay and vault edits. **Reset view** restores the automatic camera.
 - Open **View panels** (•••) in the upper right to hide the toolbar or the year and counts. The button stays visible so you can bring either panel back.
 - Select a group in the legend to highlight it and its links. Select it again to clear the highlight. Group totals cover the whole vault. The top counters follow playback. Scroll inside a long list or select its heading to collapse it.
 - Use the quality menu for this tab. **Auto** starts large graphs in low quality and reduces detail if playback slows. Flat and Ink use Canvas 2D. The six orbiting styles use WebGL2, fall back to simpler Canvas 2D rendering when needed and switch back when the WebGL context returns.
 - Visible graphs update during playback. Hidden tabs pause and catch up when shown. After an edit the plugin reuses matching keyframes and rebuilds the timeline from the first changed frame. **Recompute layout** rebuilds the active layout from scratch, useful after big changes to folders or links.
+
+In Potential you can turn a full 360°. See the same graph [from a distance](docs/screenshots/potential-far.jpg), [up close](docs/screenshots/potential-close.jpg), [from above](docs/screenshots/potential-top.jpg), [from the side](docs/screenshots/potential-low.jpg) and [from behind](docs/screenshots/potential-behind.jpg).
 
 ## How dates and links work
 
@@ -145,6 +149,7 @@ With an existing Playwright installation and its Chromium browser, run the offli
 ```sh
 export PLAYWRIGHT_PATH=/path/to/node_modules/playwright
 node tests/browser.cjs
+node tests/camera.cjs  # Add --stills to refresh the five Potential views.
 node tests/panels.cjs
 node tests/styles.cjs
 node tests/motion-browser.cjs

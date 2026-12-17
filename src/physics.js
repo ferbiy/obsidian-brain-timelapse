@@ -51,9 +51,10 @@ function physicsModel(notes,edges,groups,makeStyle){
     }
     // Four texels per note. The attachment point is also the hover target.
     style.project(notes,hubs,data,frame,screen,view,links);
+    const marker=frame.marker*clamp(screen.zoom**(-.45),.52,3.2);
     for(let i=0;i<count;i++){
       const n=notes[i],k=i*16;
-      data[k+2]*=frame.marker;
+      data[k+2]*=marker;
       points.x[i]=data[k];points.y[i]=data[k+1];points.r[i]=Math.max(1,data[k+2]);
       data[k+3]=n.light;
       data[k+12]=n.custom?parseInt(n.hex.slice(1),16):-1;

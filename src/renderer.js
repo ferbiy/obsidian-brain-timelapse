@@ -2,12 +2,12 @@
 function makeScene(canvas, graph, quality, style, force2D=false, exportSize=null) {
   if(style==='flat')return makeFlatScene(canvas,graph,quality,exportSize);
   const planar=planarStyle(style),stars=style==='constellation',quiet=style!=='wow';
-  const physics=physicsStyles[style];
+  const physics=physicsStyles[style],terrain=style==='potential';
   let model;
   let panX=0,panY=0;
   let edges,events,poses,colors,sample,spacing,bounds,energy,nodeScale;
   const H=1080, focal=1530, TAU=2*Math.PI;
-  let W,ox,oy,pad,selection=-1,angles=null,zoom=1,view,frozen;
+  let W,ox,oy,pad,selection=-1,manual=null,zoom=1,view,frozen;
   const {sin,cos,sqrt,max,min,pow}=Math;
   const mix=(x,y,k)=>x+(y-x)*k;
   const mul=(v,s)=>v.map(x=>x*s),add=(v,w)=>v.map((x,j)=>x+w[j]);
@@ -93,26 +93,40 @@ function makeScene(canvas, graph, quality, style, force2D=false, exportSize=null
   };
   function camera(t) {
     if(frozen)return frozen.view;
-    const r=basis(planar?[0,0,0]:angles||flight(t));
-    if(angles)return {r,eye:angles.eye,focus:angles.eye[2]};
+    if(manual){
+      // The well field is built from a fixed layout projection. Rotate the
+      // resulting terrain, never the positions used to deposit its masses.
+      if(terrain)return {...manual.base,yaw:manual.yaw,elevation:manual.elevation};
+      const r=basis(manual.angles),eye=proj(r,...manual.target);
+      eye[2]+=manual.distance;
+      return {r,eye,focus:eye[2]};
+    }
+    const r=basis(planar?[0,0,0]:flight(t));
     const fit=min((W-pad)*(physics?.76:.80)/bounds.width,H*(physics?.67:.715)/bounds.height);
     const eye=[.004*bounds.x,.004*bounds.y,.004*focal/fit];
     if(planar)return {r,eye,fit:fit/.004/zoom};
     eye[2]+=.004*(bounds.depth*.55+.025*bounds.height);
-    return {r,eye,focus:eye[2]};
+    const result={r,eye,focus:eye[2]};
+    if(terrain)Object.assign(result,{yaw:.22*r[2],elevation:Math.asin(.34)});
+    return result;
   }
   function spaceProjection(){
     const {x,y,r}=spacing,rotation=view.r;
+    const original=frozen?.screen;
+    const originX=original?original.ox+(W-original.W)/2:ox;
+    const originY=original?.oy??oy;
+    const span=original?original.W-original.pad:W-pad;
     for(let i=0;i<frame.count;i++){
       const j=4*i,n=events[i];
       const p=proj(rotation,poses[j],poses[j+1],poses[j+2]);
       const depth=view.eye[2]-p[2];
-      const f=planar?view.fit:focal/max(.055,depth);
+      // Apply optical zoom after the camera fit, so a close view cannot
+      // drive the eye through a node or change the edge compression.
+      const f=planar?view.fit:focal/max(.06,depth)/zoom;
       const dx=f*(p[0]-view.eye[0]),dy=f*(p[1]-view.eye[1]);
-      const z=frozen?.zoom??zoom;
-      const lens=rimScale(dx*z,dy*z,(W-pad)*.48,H*.395);
-      x[i]=ox+panX+dx*lens;
-      y[i]=oy+panY-dy*lens;
+      const lens=rimScale(dx*zoom,dy*zoom,span*.48,H*.395);
+      x[i]=originX+panX+dx*lens;
+      y[i]=originY+panY-dy*lens;
       const size=markerRadius(n,nodeScale)*.004*f*(stars?.819:planar?.79:quiet?.817:.835);
       r[i]=depth<=.055 && !planar?0:min(13,size)*(.55+.45*clamp(poses[j+3]*4))*(1+.27*clamp(energy[i],-.6,1.3));
     }
@@ -124,29 +138,57 @@ function makeScene(canvas, graph, quality, style, force2D=false, exportSize=null
       // Unproject just the transverse correction. Links, GPU point sprites,
       // picking and the Canvas fallback now share the same corrected pose.
       const p=proj(rotation,poses[j],poses[j+1],poses[j+2]);
-      const s=(view.eye[2]-p[2])/focal;
-      if(s<=.055/focal)continue;
+      const s=max(.06,view.eye[2]-p[2])/focal;
+      if(view.eye[2]-p[2]<=.055)continue;
       const dx=(x[i]-ox)*s+view.eye[0]-p[0],dy=(oy-y[i])*s+view.eye[1]-p[1];
       for(let d=0;d<3;d++)poses[j+d]+=rotation[d]*dx+rotation[3+d]*dy;
     }
   }
-  function orbit(dx,dy,wheel=0) {
+  function orbit(dx,dy,wheel=0,x,y,pan=false){
+    const units=H/canvas.clientHeight;
+    if(planar || pan){
+      panX+=dx*units;panY+=dy*units;
+    }
     if(planar){
-      panX+=dx*H/canvas.clientHeight;
-      panY+=dy*H/canvas.clientHeight;
       zoom=clamp(zoom*Math.exp(clamp(wheel*.0012,-.5,.5)),.09,4);
       return;
     }
-    if(!angles){
-      angles=flight(frame.t);
-      angles.target=[0,1,2].map(j=>view.eye[0]*view.r[j]+view.eye[1]*view.r[j+3]);
-      angles.distance=view.eye[2];
+    if(!manual){
+      manual=terrain?{base:view,yaw:view.yaw,elevation:view.elevation}:{
+        angles:flight(frame.t),distance:view.eye[2],
+        target:[0,1,2].map(j=>view.eye[0]*view.r[j]+view.eye[1]*view.r[j+3])
+      };
     }
-    angles[0]+=dx*.007;
-    angles[1]=clamp(angles[1]+dy*.007,-1.55,1.55);
-    zoom=clamp(zoom*Math.exp(clamp(wheel*.0012,-.5,.5)),.09,4);
-    angles.eye=proj(basis(angles),...angles.target);
-    angles.eye[2]+=angles.distance*zoom;
+    if(!pan){
+      if(terrain){
+        manual.yaw+=dx*.007;
+        manual.elevation=clamp(manual.elevation+dy*.005,.08,Math.PI/2);
+      }else{
+        manual.angles[0]+=dx*.007;
+        manual.angles[1]=clamp(manual.angles[1]+dy*.007,-1.55,1.55);
+      }
+    }
+    if(!wheel)return;
+    const next=clamp(zoom*Math.exp(wheel*.0016),.065,6);
+    if(next===zoom)return;
+    // Hold the picked depth under the cursor as the terrain camera
+    // dollies. Optical zoom has the same ratio at every depth.
+    const centerY=terrain?model.style.surface.horizon-panY:oy;
+    const u=x===undefined?0:x*units-ox,v=y===undefined?0:y*units-centerY;
+    let ratio=zoom/next;
+    if(terrain && x!==undefined && max(zoom,next)>1){
+      let nearest=(45*units)**2,z=0;
+      for(let i=0;i<frame.count;i++){
+        const d=(spacing.x[i]-x*units)**2+(spacing.y[i]-y*units)**2;
+        if(d<nearest){nearest=d;z=events[i].cameraDepth;}
+      }
+      ratio*=(1-z/wellDistance(zoom))/(1-z/wellDistance(next));
+    }
+    // Ease toward a centered overview only while actively pulling back.
+    const center=next>zoom && next>1?((6-next)/(6-max(zoom,1)))**2:1;
+    panX=(u+(panX-u)*ratio)*center;
+    panY=(v+(panY-v)*ratio)*center;
+    zoom=next;
   }
   function project(i) {
     if(i>=frame.count || !spacing.r[i])return null;
@@ -519,7 +561,13 @@ function makeScene(canvas, graph, quality, style, force2D=false, exportSize=null
   function place(time) {
     update(time);
     view=camera(time);
-    if(physics)model.place(frame,bounds,view,spacing,{W,H,ox,oy,pad,selection,focal,quality});
+    if(physics){
+      // A frozen export keeps the source framing in 1080-high scene units,
+      // with extra width distributed equally on both sides.
+      const screen=frozen?.screen||{W,pad,ox,oy};
+      model.place(frame,bounds,view,spacing,{...screen,H,selection,focal,zoom,
+        ox:screen.ox+panX+(W-screen.W)/2,oy:screen.oy+panY});
+    }
     else spaceProjection();
     return frame;
   }
@@ -530,18 +578,18 @@ function makeScene(canvas, graph, quality, style, force2D=false, exportSize=null
   }
   return {place,paint,pick,orbit,resize,dispose,setColors,setGraph,contextLost,contextRestored,
     get mode(){return engine.mode;},
-    cameraState(){return {kind:physics?style:planar?'ink':'orbit',view,panX,panY,zoom};},
+    cameraState(){return {kind:physics?style:planar?'ink':'orbit',view,panX,panY,zoom,screen:{W,pad,ox,oy}};},
     freeze(state,t){
       frozen=null;panX=panY=0;
       if(!state)return;
       if(state.kind===(physics?style:planar?'ink':'orbit')){
-        frozen=state;panX=state.panX;panY=state.panY;
+        frozen=state;panX=state.panX;panY=state.panY;zoom=state.zoom;
       }else{
         place(t);frozen={view};
       }
     },
     lost(){return gl?.isContextLost();},
-    reset(){angles=null;zoom=1;panX=panY=0;},
+    reset(){manual=null;zoom=1;panX=panY=0;},
     refreshTheme(){if(planar){previousSize=null;resize(quality);}},
     setThickness(value){frame.width=linkWidth(value);},
     select(i){selection=i;},

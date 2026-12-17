@@ -2,8 +2,8 @@
 // The density pass uses graph-derived particles only, with no background stars.
 function cosmicWeb(){
   const {sin,cos,min,max,exp,sqrt}=Math;
-  function project(notes,hubs,data,frame,{W,pad,ox,oy}){
-    const scale=min(1,(W-pad)/1920);
+  function project(notes,hubs,data,frame,{W,pad,ox,oy,zoom}){
+    const scale=min(1,(W-pad)/1920)/zoom;
     const density=min(1,1550/max(1,frame.count));
     for(const [j,g] of hubs.entries()){
       const a=.21+j*1.72;

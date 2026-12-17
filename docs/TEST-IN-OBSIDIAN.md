@@ -25,6 +25,12 @@ Run on Obsidian desktop 1.5.0 and a current version. Record the app and installe
 6. In each style, check that the camera follows growing groups and links tug on existing notes. Pause at 26 seconds, jump forward and backward, then return to 26 seconds without changing the camera. The positions should match. Watch the [link close-up](motion/link-pull.mp4) for a comparison. Expect groups to move together as links form. Check that the core fills the pane and dots stay distinct. Compare Classic’s float, Constellation’s twinkle, Ink’s drawn strokes and Wow’s pulses.
 7. Switch between Classic and Flat after adding a linked note. Verify that both `positions` and `flatPositions` in plugin data catch up on use, that a rename or deletion affects both, and that reopening Flat reuses its positions.
 
+## Camera
+
+1. In Potential, use a mouse wheel and a trackpad pinch over a well. Zoom in close, then pull back until the whole grid fades into the background. Turn a full circle and tilt from a low side view to overhead. Compare the [five reference views](../README.md#explore-the-graph).
+2. Pan with right-drag and Shift-drag. Check for unwanted context menus or files opening. Hover and click a note at each zoom extreme and check that its title matches the file that opens.
+3. Replay from the end and edit a synthetic note during playback. The camera should hold while the graph moves. Compare **Current view frozen** with the tab, allowing for the video's 16∶9 frame. Select **Reset view** to resume automatic framing. Repeat in the other orbiting styles.
+
 ## View panels
 
 1. Open **View panels** (•••) with Enter. Tab to **Show toolbar** and press Space. The button should stay available. Use it to hide the year and counts too. Reopen the vault and check that both choices persist.

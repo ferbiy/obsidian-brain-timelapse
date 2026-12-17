@@ -8,7 +8,15 @@ Fresh settings opened [Potential](screenshots/potential.png). The plugin saves t
 
 In offline Chromium, `node tests/panels.cjs` measured 336 combinations of eight styles, English and Ukrainian, 5, 8 and 30 long folder names, and seven pane sizes from 640 × 340 to 1440 × 900, including 420 × 700. The smallest measured gap was 10 CSS pixels above and below the expanded legend. The last row remained reachable. Hiding the year increased the list height in every 30-folder case. Keyboard access, settings, commands, persistence after reload and independent export controls passed. The [desktop checklist](TEST-IN-OBSIDIAN.md#view-panels) covers the real host and themes.
 
-The following appearance measurements and sample media are from 0.4.0. The graph simulation and video overlays are unchanged in 0.4.1.
+## Potential camera
+
+The old zoom changed the positions used to build the wells. The grid itself had fixed magnification and tilt, and its heading could change by only about 13° in either direction. Pulling back concentrated the masses and deepened the wells. At maximum pullback only 311 of 1,500 note centers remained visible in the 1440 × 900 synthetic vault. Restarting playback also reset the manual camera.
+
+The camera now rotates the finished surface, moves back for an overview and narrows the field of view for close inspection. Tilt runs from 4.6° to 90° above the plane. The grid fades around its perimeter. The [five views](../README.md#explore-the-graph) show the same final frame.
+
+In offline Chromium, `node tests/camera.cjs` kept all 1,500 notes in view at maximum pullback in each orbiting style. All 3,443 sampled picks matched their files. The test also checks wheel and pinch events, both pan gestures, replay, a live note addition and reset. Frozen projections matched the live view to within 0.001 pixel at 1080 pixels high, allowing for the change in aspect ratio. At 1280 × 720 the frozen Potential frame and live graph canvas matched pixel for pixel with overlays hidden.
+
+The following appearance measurements and motion clips are from 0.4.0. The graph simulation and video overlays are unchanged in 0.4.1.
 
 ## Group spacing, node size and link thickness
 
@@ -30,7 +38,7 @@ At all three spacing levels, `node tests/motion.cjs` passed the motion, hull and
 
 Compare the [paired stills](styles/physics.jpg) or play the eight-second clips for [Normal Modes](motion/modes.mp4), [Potential](motion/potential.mp4) and [Collapse](motion/collapse.mp4). All six stills and three silent clips were drawn by the plugin’s export renderer from the 1,500-note synthetic vault, with every overlay hidden. The stills show 29 and 60 seconds. Each clip starts at 34 seconds and decodes to 192 frames at 1280 × 720, 24 fps.
 
-The original studio studies used compositions set by hand. The plugin measures moving group centers from the same 3D keyframes as Classic. Its live chronology, folder positions and degree counts can differ from the studies. Normal Modes arranges strings in date order around a moving spine. Potential sums local and group masses into a 448 × 384 height field shared by picking, grid and links. Both use a compressed estimate of body length from file size and the end of frontmatter when available. Collapse samples particles along linked groups’ shared routes and colors the accumulated light by density. Its particle seeds depend on the note or link index. Every seek rebuilds the visible state from the clock. Canvas 2D keeps the projected markers and links with a simpler background.
+The original studio studies used compositions set by hand. The plugin measures moving group centers from the same 3D keyframes as Classic. Its live chronology, folder positions and degree counts can differ from the studies. Normal Modes arranges strings in date order around a moving spine. Potential sums local and group masses into a 448 × 448 height field (448 × 384 in the clips) shared by picking, grid and links. Both use a compressed estimate of body length from file size and the end of frontmatter when available. Collapse samples particles along linked groups’ shared routes and colors the accumulated light by density. Its particle seeds depend on the note or link index. Every seek rebuilds the visible state from the clock. Canvas 2D keeps the projected markers and links with a simpler background.
 
 Side-by-side reviews of mid-growth and final frames against the studio stills led to smoother folds, more space between the largest well and its foreground neighbor, and broader cosmic filaments. Frame sequences from each clip were also checked for motion. Small differences in group placement, screen edges and particle detail are expected. Curves, halos and wells deliberately overlap. Use the bright points for picking or select a group in the legend.
 

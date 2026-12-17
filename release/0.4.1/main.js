@@ -1563,9 +1563,10 @@ function physicsModel(notes,edges,groups,makeStyle){
     }
     // Four texels per note. The attachment point is also the hover target.
     style.project(notes,hubs,data,frame,screen,view,links);
+    const marker=frame.marker*clamp(screen.zoom**(-.45),.52,3.2);
     for(let i=0;i<count;i++){
       const n=notes[i],k=i*16;
-      data[k+2]*=frame.marker;
+      data[k+2]*=marker;
       points.x[i]=data[k];points.y[i]=data[k+1];points.r[i]=Math.max(1,data[k+2]);
       data[k+3]=n.light;
       data[k+12]=n.custom?parseInt(n.hex.slice(1),16):-1;
@@ -1733,8 +1734,8 @@ function normalModes(notes,hubs){
   for(const n of notes)n.harmonic=3+n.length%4;
   const size=clamp(sqrt(7/max(1,core.length)),.26,1.65);
   const largest=max(1,...core.map(g=>g.size));
-  function project(notes,hubs,data,frame,{W,H,pad,ox,oy},view,links){
-    const scale=min((W-pad)/1920,1.04);
+  function project(notes,hubs,data,frame,{W,H,pad,ox,oy,zoom},view,links){
+    const scale=min((W-pad)/1920,1.04)/zoom;
     const fit=clamp((W-pad)/1220,.38,1);
     for(const [j,g] of hubs.entries()){
       // A central group can carry a longer fold across the open space.
@@ -1855,13 +1856,14 @@ void main(){
 // src/potential.js
 // The same sampled potential displaces grid lines, notes and link traces.
 // Separable Gaussian kernels bound the work per mass, including on CPU WebGL.
+const wellDistance=zoom=>2450*Math.max(1,zoom);
 function potentialWells(notes,hubs){
   const {min,max,sqrt,exp,floor}=Math;
-  const width=448,height=384,step=9;
+  const width=448,height=448,step=9;
   const field=new Float32Array(width*height),row=new Float32Array(width);
   const surface={field,width,height};
   function deposit(x,y,r,weight){
-    x=x/step+width/2;y=y/step+height*.625;r/=step;
+    x=x/step+width/2;y=y/step+height/2;r/=step;
     const start=max(0,floor(x-2.6*r)),end=min(width,floor(x+2.6*r)+1);
     const top=max(0,floor(y-2.6*r)),bottom=min(height,floor(y+2.6*r)+1);
     if(start>=end || top>=bottom)return;
@@ -1873,17 +1875,24 @@ function potentialWells(notes,hubs){
     }
   }
   function depth(x,y){
-    x=clamp(x/step+width/2,0,width-1.001);y=clamp(y/step+height*.625,0,height-1.001);
+    x=clamp(x/step+width/2,0,width-1.001);y=clamp(y/step+height/2,0,height-1.001);
     const i=floor(x)+floor(y)*width,u=x-floor(x),v=y-floor(y);
     return (field[i]*(1-u)+field[i+1]*u)*(1-v)+(field[i+width]*(1-u)+field[i+width+1]*u)*v;
   }
-  function project(notes,hubs,data,frame,{W,pad,ox,oy,quality},view){
+  // The domain has a soft shoulder for distant outliers. This bound is in
+  // world units and does not change with camera angle, zoom or pane size.
+  function limit(u,v){
+    const r=Math.hypot(u,v);
+    return r<1570?1:(1570+210*Math.tanh((r-1570)/210))/r;
+  }
+  function project(notes,hubs,data,frame,{W,pad,ox,oy,zoom},view){
     field.fill(0);
-    const scale=min(1,(W-pad)/1920),tilt=.34,focus=2600;
-    const horizon=oy-125*scale;
-    const pan=.22*view.r[2];
-    Object.assign(surface,{scale,ox,horizon,pan,tilt,focus});
+    // Invert the original composition once to place the wells. Only the
+    // final projection below uses the interactive camera.
+    const tilt=.34,focus=2600;
     const density=min(1,1700/max(1,frame.count));
+    // Keep terrain and picking independent of changes to render quality.
+    const diffuse=.95*clamp((4000-notes.length)/500);
     for(const g of hubs){
       const y=clamp(g.y*.97,-335,380);
       g.v=y/(tilt+y/focus);
@@ -1898,30 +1907,39 @@ function potentialWells(notes,hubs){
         const y=75+425*Math.tanh(n.py*.0024);
         v=y/(tilt+y/focus);u=1.5*n.px*(1-v/focus);
       }
+      const bound=limit(u,v);u*=bound;v*=bound;
       data[k+4]=u;data[k+5]=v;
       const d=min(n.degreeNow,16);
       g.mass+=n.grow*(.25+.008*n.length+.085*d);
       const mass=(.22+.006*n.length+.036*d*d)*n.grow*sqrt(density);
       deposit(u,v,19,2.1*mass);
-      if(quality==='high')deposit(u,v,44,.95*mass);
+      if(diffuse)deposit(u,v,44,diffuse*mass);
       data[k+2]=(.98+.15*d+.42*n.phase/6.28)*(n.ring?.71:1);
-      n.gain=.84*n.grow*(.26+.044*d*d+2.5*n.hot+.55*n.hit)*(.4+.15*n.phase)*sqrt(density);
+      n.gain=.84*n.grow/sqrt(max(1,zoom))*(.26+.044*d*d+2.5*n.hot+.55*n.hit)*(.4+.15*n.phase)*sqrt(density);
     }
     for(const g of hubs){
       if(g.ring || !g.mass || g.size<3)continue;
       const center=exp(-(g.x*g.x+g.y*g.y)/26500);
       const wide=frame.foldScale*(.85+.45*center)*clamp(sqrt(g.size/100),.17,1);
       const m=min(1.13,(g.mass*density/223)**.66)*(.71+1.19*center);
-      deposit(g.u,g.v,320*wide,53*m);
-      deposit(g.u,g.v,201*wide,84*m);
-      deposit(g.u,g.v,89*wide,116*m);
+      const k=limit(g.u,g.v);
+      deposit(g.u*k,g.v*k,320*wide,53*m);
+      deposit(g.u*k,g.v*k,201*wide,84*m);
+      deposit(g.u*k,g.v*k,89*wide,116*m);
     }
-    const a=Math.cos(pan),b=Math.sin(pan);
+    const {yaw,elevation}=view;
+    const a=Math.cos(yaw),b=Math.sin(yaw),s=Math.sin(elevation),c=Math.cos(elevation);
+    const fit=min(1,(W-pad)/1920),horizon=oy-125*fit;
+    // Dolly back for the overview. At closer distances use a narrower
+    // field of view so the near plane never cuts through a well.
+    const scale=fit/zoom,distance=wellDistance(zoom);
+    Object.assign(surface,{scale,ox,horizon,a,b,s,c,distance});
     for(let i=0;i<frame.count;i++){
-      const k=i*16,u=data[k+4],v=data[k+5],z=v*a-u*b;
-      const f=scale/max(.36,1-z/focus);
+      const k=i*16,u=data[k+4],v=data[k+5],z=v*a-u*b,d=depth(u,v);
+      notes[i].cameraDepth=z*c-d*s;
+      const f=scale/(1-notes[i].cameraDepth/distance);
       data[k]=ox+(a*u+b*v)*f;
-      data[k+1]=horizon+(z*tilt+depth(u,v))*f;
+      data[k+1]=horizon+(z*s+d*c)*f;
     }
   }
   function gpu({gl,program,ribbon,draw,model,frame,bind,textures}){
@@ -1936,8 +1954,9 @@ function potentialWells(notes,hubs){
       const s=model().style.surface;
       const setup=u=>{
         bind(u,'heightMap',map,1);
-        gl.uniform4f(u.camera,s.ox,s.horizon,s.scale,s.pan);
-        gl.uniform3f(u.plane,s.tilt,s.focus,step);
+        gl.uniform4f(u.camera,s.ox,s.horizon,s.scale,s.distance);
+        gl.uniform4f(u.plane,s.a,s.b,s.s,s.c);
+        gl.uniform1f(u.cellSize,step);
         if(u.pitch)gl.uniform1f(u.pitch,high?16:24);
       };
       gl.activeTexture(gl.TEXTURE1);gl.bindTexture(gl.TEXTURE_2D,map);
@@ -1952,15 +1971,16 @@ function potentialWells(notes,hubs){
 const wellSurface=`
 uniform highp sampler2D heightMap;
 uniform vec4 camera;
-uniform vec3 plane;
+uniform vec4 plane;
+uniform float cellSize;
 float depthAt(vec2 p){
   vec2 sz=vec2(textureSize(heightMap,0));
-  return texture(heightMap,vec2(.5,.625)+(p/plane.z+.5)/sz).r;
+  return texture(heightMap,vec2(.5)+(p/cellSize+.5)/sz).r;
 }
 vec4 surfaceAt(vec2 p,float d){
-  float a=cos(camera.w),b=sin(camera.w);
-  vec2 q=mat2(a,-b,b,a)*p;
-  return position(camera.xy+vec2(q.x,q.y*plane.x+d)*camera.z/max(.36,1.-q.y/plane.y));
+  vec2 q=mat2(plane.x,-plane.y,plane.y,plane.x)*p;
+  float f=camera.z/(1.-(q.y*plane.w-d*plane.z)/camera.w);
+  return position(camera.xy+vec2(q.x,q.y*plane.z+d*plane.w)*f);
 }
 out vec3 light;
 `;
@@ -1970,9 +1990,15 @@ void main(){
   float j=float(gl_InstanceID/2)-floor(2000./pitch);
   float k=float(gl_VertexID)/steps;
   bool vertical=gl_InstanceID%2==0;
-  vec2 p=vertical?vec2(j*pitch,mix(-2100.,1300.,k)):vec2(mix(-2000.,2000.,k),j*pitch);
+  // Trim the invisible corners as well as fading the perimeter. Even
+  // at grazing angles every submitted vertex stays in front of the eye.
+  float edge=sqrt(max(0.,4000000.-sq(j*pitch)));
+  vec2 p=vec2(j*pitch,(2.*k-1.)*edge);
+  if(!vertical)p=p.yx;
   float d=depthAt(p),slope=abs(d-depthAt(p+(vertical?vec2(0.,-3.):vec2(-3.,0.))));
-  float fade=smoothstep(-1750.,-150.,p.y)*(1.-.86*smoothstep(730.,1300.,p.y));
+  float fade=1.-smoothstep(1340.,1990.,length(p));
+  fade*=mix(.45,1.,smoothstep(-1620.,-220.,p.y*plane.x-p.x*plane.y));
+  fade*=clamp(camera.z*2.,.34,1.);
   float lum=(.079+.0011*d+.119*min(2.,slope))*(mod(j,5.)==0.?2.1:1.)*fade;
   light=vec3(.48,.71,.96)*lum*scale*exposure;
   gl_Position=surfaceAt(p,d);
@@ -1989,7 +2015,7 @@ void main(){
   float arch=4.*min(115.,length(q-p)*.122)*(.18+.82*f);
   float lift=u*(1.-u)*arch;
   float pulse=exp(-sq((u-grow)*15.)-age*3.)*16.;
-  float energy=mix(.146,.036,edge.w)*(.23+1.6*f*f)*grow;
+  float energy=mix(.146,.036,edge.w)*(.23+1.6*f*f)*grow*min(1.,2450./camera.w);
   light=vec3(1.,.24,.042)*energy*(1.+pulse)*max(record(a,0).w,record(b,0).w)*exposure*scale;
   vec4 center=surfaceAt(v,depthAt(v)-lift);
   float next=u+.002;
@@ -2022,8 +2048,8 @@ void main(){
 // The density pass uses graph-derived particles only, with no background stars.
 function cosmicWeb(){
   const {sin,cos,min,max,exp,sqrt}=Math;
-  function project(notes,hubs,data,frame,{W,pad,ox,oy}){
-    const scale=min(1,(W-pad)/1920);
+  function project(notes,hubs,data,frame,{W,pad,ox,oy,zoom}){
+    const scale=min(1,(W-pad)/1920)/zoom;
     const density=min(1,1550/max(1,frame.count));
     for(const [j,g] of hubs.entries()){
       const a=.21+j*1.72;
@@ -2174,12 +2200,12 @@ vec3 film(vec3 d){
 function makeScene(canvas, graph, quality, style, force2D=false, exportSize=null) {
   if(style==='flat')return makeFlatScene(canvas,graph,quality,exportSize);
   const planar=planarStyle(style),stars=style==='constellation',quiet=style!=='wow';
-  const physics=physicsStyles[style];
+  const physics=physicsStyles[style],terrain=style==='potential';
   let model;
   let panX=0,panY=0;
   let edges,events,poses,colors,sample,spacing,bounds,energy,nodeScale;
   const H=1080, focal=1530, TAU=2*Math.PI;
-  let W,ox,oy,pad,selection=-1,angles=null,zoom=1,view,frozen;
+  let W,ox,oy,pad,selection=-1,manual=null,zoom=1,view,frozen;
   const {sin,cos,sqrt,max,min,pow}=Math;
   const mix=(x,y,k)=>x+(y-x)*k;
   const mul=(v,s)=>v.map(x=>x*s),add=(v,w)=>v.map((x,j)=>x+w[j]);
@@ -2265,26 +2291,40 @@ function makeScene(canvas, graph, quality, style, force2D=false, exportSize=null
   };
   function camera(t) {
     if(frozen)return frozen.view;
-    const r=basis(planar?[0,0,0]:angles||flight(t));
-    if(angles)return {r,eye:angles.eye,focus:angles.eye[2]};
+    if(manual){
+      // The well field is built from a fixed layout projection. Rotate the
+      // resulting terrain, never the positions used to deposit its masses.
+      if(terrain)return {...manual.base,yaw:manual.yaw,elevation:manual.elevation};
+      const r=basis(manual.angles),eye=proj(r,...manual.target);
+      eye[2]+=manual.distance;
+      return {r,eye,focus:eye[2]};
+    }
+    const r=basis(planar?[0,0,0]:flight(t));
     const fit=min((W-pad)*(physics?.76:.80)/bounds.width,H*(physics?.67:.715)/bounds.height);
     const eye=[.004*bounds.x,.004*bounds.y,.004*focal/fit];
     if(planar)return {r,eye,fit:fit/.004/zoom};
     eye[2]+=.004*(bounds.depth*.55+.025*bounds.height);
-    return {r,eye,focus:eye[2]};
+    const result={r,eye,focus:eye[2]};
+    if(terrain)Object.assign(result,{yaw:.22*r[2],elevation:Math.asin(.34)});
+    return result;
   }
   function spaceProjection(){
     const {x,y,r}=spacing,rotation=view.r;
+    const original=frozen?.screen;
+    const originX=original?original.ox+(W-original.W)/2:ox;
+    const originY=original?.oy??oy;
+    const span=original?original.W-original.pad:W-pad;
     for(let i=0;i<frame.count;i++){
       const j=4*i,n=events[i];
       const p=proj(rotation,poses[j],poses[j+1],poses[j+2]);
       const depth=view.eye[2]-p[2];
-      const f=planar?view.fit:focal/max(.055,depth);
+      // Apply optical zoom after the camera fit, so a close view cannot
+      // drive the eye through a node or change the edge compression.
+      const f=planar?view.fit:focal/max(.06,depth)/zoom;
       const dx=f*(p[0]-view.eye[0]),dy=f*(p[1]-view.eye[1]);
-      const z=frozen?.zoom??zoom;
-      const lens=rimScale(dx*z,dy*z,(W-pad)*.48,H*.395);
-      x[i]=ox+panX+dx*lens;
-      y[i]=oy+panY-dy*lens;
+      const lens=rimScale(dx*zoom,dy*zoom,span*.48,H*.395);
+      x[i]=originX+panX+dx*lens;
+      y[i]=originY+panY-dy*lens;
       const size=markerRadius(n,nodeScale)*.004*f*(stars?.819:planar?.79:quiet?.817:.835);
       r[i]=depth<=.055 && !planar?0:min(13,size)*(.55+.45*clamp(poses[j+3]*4))*(1+.27*clamp(energy[i],-.6,1.3));
     }
@@ -2296,29 +2336,57 @@ function makeScene(canvas, graph, quality, style, force2D=false, exportSize=null
       // Unproject just the transverse correction. Links, GPU point sprites,
       // picking and the Canvas fallback now share the same corrected pose.
       const p=proj(rotation,poses[j],poses[j+1],poses[j+2]);
-      const s=(view.eye[2]-p[2])/focal;
-      if(s<=.055/focal)continue;
+      const s=max(.06,view.eye[2]-p[2])/focal;
+      if(view.eye[2]-p[2]<=.055)continue;
       const dx=(x[i]-ox)*s+view.eye[0]-p[0],dy=(oy-y[i])*s+view.eye[1]-p[1];
       for(let d=0;d<3;d++)poses[j+d]+=rotation[d]*dx+rotation[3+d]*dy;
     }
   }
-  function orbit(dx,dy,wheel=0) {
+  function orbit(dx,dy,wheel=0,x,y,pan=false){
+    const units=H/canvas.clientHeight;
+    if(planar || pan){
+      panX+=dx*units;panY+=dy*units;
+    }
     if(planar){
-      panX+=dx*H/canvas.clientHeight;
-      panY+=dy*H/canvas.clientHeight;
       zoom=clamp(zoom*Math.exp(clamp(wheel*.0012,-.5,.5)),.09,4);
       return;
     }
-    if(!angles){
-      angles=flight(frame.t);
-      angles.target=[0,1,2].map(j=>view.eye[0]*view.r[j]+view.eye[1]*view.r[j+3]);
-      angles.distance=view.eye[2];
+    if(!manual){
+      manual=terrain?{base:view,yaw:view.yaw,elevation:view.elevation}:{
+        angles:flight(frame.t),distance:view.eye[2],
+        target:[0,1,2].map(j=>view.eye[0]*view.r[j]+view.eye[1]*view.r[j+3])
+      };
     }
-    angles[0]+=dx*.007;
-    angles[1]=clamp(angles[1]+dy*.007,-1.55,1.55);
-    zoom=clamp(zoom*Math.exp(clamp(wheel*.0012,-.5,.5)),.09,4);
-    angles.eye=proj(basis(angles),...angles.target);
-    angles.eye[2]+=angles.distance*zoom;
+    if(!pan){
+      if(terrain){
+        manual.yaw+=dx*.007;
+        manual.elevation=clamp(manual.elevation+dy*.005,.08,Math.PI/2);
+      }else{
+        manual.angles[0]+=dx*.007;
+        manual.angles[1]=clamp(manual.angles[1]+dy*.007,-1.55,1.55);
+      }
+    }
+    if(!wheel)return;
+    const next=clamp(zoom*Math.exp(wheel*.0016),.065,6);
+    if(next===zoom)return;
+    // Hold the picked depth under the cursor as the terrain camera
+    // dollies. Optical zoom has the same ratio at every depth.
+    const centerY=terrain?model.style.surface.horizon-panY:oy;
+    const u=x===undefined?0:x*units-ox,v=y===undefined?0:y*units-centerY;
+    let ratio=zoom/next;
+    if(terrain && x!==undefined && max(zoom,next)>1){
+      let nearest=(45*units)**2,z=0;
+      for(let i=0;i<frame.count;i++){
+        const d=(spacing.x[i]-x*units)**2+(spacing.y[i]-y*units)**2;
+        if(d<nearest){nearest=d;z=events[i].cameraDepth;}
+      }
+      ratio*=(1-z/wellDistance(zoom))/(1-z/wellDistance(next));
+    }
+    // Ease toward a centered overview only while actively pulling back.
+    const center=next>zoom && next>1?((6-next)/(6-max(zoom,1)))**2:1;
+    panX=(u+(panX-u)*ratio)*center;
+    panY=(v+(panY-v)*ratio)*center;
+    zoom=next;
   }
   function project(i) {
     if(i>=frame.count || !spacing.r[i])return null;
@@ -2691,7 +2759,13 @@ function makeScene(canvas, graph, quality, style, force2D=false, exportSize=null
   function place(time) {
     update(time);
     view=camera(time);
-    if(physics)model.place(frame,bounds,view,spacing,{W,H,ox,oy,pad,selection,focal,quality});
+    if(physics){
+      // A frozen export keeps the source framing in 1080-high scene units,
+      // with extra width distributed equally on both sides.
+      const screen=frozen?.screen||{W,pad,ox,oy};
+      model.place(frame,bounds,view,spacing,{...screen,H,selection,focal,zoom,
+        ox:screen.ox+panX+(W-screen.W)/2,oy:screen.oy+panY});
+    }
     else spaceProjection();
     return frame;
   }
@@ -2702,18 +2776,18 @@ function makeScene(canvas, graph, quality, style, force2D=false, exportSize=null
   }
   return {place,paint,pick,orbit,resize,dispose,setColors,setGraph,contextLost,contextRestored,
     get mode(){return engine.mode;},
-    cameraState(){return {kind:physics?style:planar?'ink':'orbit',view,panX,panY,zoom};},
+    cameraState(){return {kind:physics?style:planar?'ink':'orbit',view,panX,panY,zoom,screen:{W,pad,ox,oy}};},
     freeze(state,t){
       frozen=null;panX=panY=0;
       if(!state)return;
       if(state.kind===(physics?style:planar?'ink':'orbit')){
-        frozen=state;panX=state.panX;panY=state.panY;
+        frozen=state;panX=state.panX;panY=state.panY;zoom=state.zoom;
       }else{
         place(t);frozen={view};
       }
     },
     lost(){return gl?.isContextLost();},
-    reset(){angles=null;zoom=1;panX=panY=0;},
+    reset(){manual=null;zoom=1;panX=panY=0;},
     refreshTheme(){if(planar){previousSize=null;resize(quality);}},
     setThickness(value){frame.width=linkWidth(value);},
     select(i){selection=i;},
@@ -2799,7 +2873,7 @@ function createPlayer(root, graph, settings, openNote, previous={}, changeStyle,
   }
   scene.select(selected);
   let fallback=!planar && scene.mode==='Canvas 2D';
-  canvas.setAttribute('aria-label',planar?tr('Drag to pan, scroll to zoom, click a note to open it','Тягніть для переміщення, прокручуйте для масштабу, натисніть на нотатку, щоб відкрити її'):tr('Drag to orbit, scroll to zoom, click a note to open it','Тягніть для обертання, прокручуйте для масштабу, натисніть на нотатку, щоб відкрити її'));
+  canvas.setAttribute('aria-label',planar?tr('Drag to pan, scroll to zoom, click a note to open it','Тягніть для переміщення, прокручуйте для масштабу, натисніть на нотатку, щоб відкрити її'):tr('Drag to orbit, Shift-drag or right-drag to pan, scroll or pinch to zoom, click a note to open it','Тягніть для обертання, з Shift або правою кнопкою для переміщення, змінюйте масштаб колесом або двома пальцями, натисніть на нотатку, щоб відкрити її'));
   const overlay=element(root,'div','overlay');
   const sidebar=element(overlay,'div','sidebar');
   const info=element(sidebar,'div','info');
@@ -2835,7 +2909,7 @@ function createPlayer(root, graph, settings, openNote, previous={}, changeStyle,
       return;
     }
     cameraText.textContent=free ? tr('Reset view','Скинути вигляд') : tr('Cinematic','Кінокамера');
-    label(camera,free ? tr('Resume cinematic camera','Повернути кінокамеру') : tr('Switch to free orbit','Увімкнути вільне обертання'));
+    label(camera,free ? tr('Reset view','Скинути вигляд') : tr('Switch to free orbit','Увімкнути вільне обертання'));
     camera.classList.toggle('bt-free',free);
   }
   cameraMode(false);
@@ -3068,9 +3142,25 @@ function createPlayer(root, graph, settings, openNote, previous={}, changeStyle,
     if(time>=60)play(false);
     else raf=win.requestAnimationFrame(tick);
   }
-  function reset() {scene.reset();cameraMode(false);}
+  // Integrate wheel input in log space. A trackpad can send several
+  // fractional events between frames. Don't repaint for every event.
+  let wheelFrame=0,pending=0,wheelX,wheelY,wheelTime;
+  function stopWheel(){
+    win.cancelAnimationFrame(wheelFrame);
+    wheelFrame=pending=0;
+  }
+  function wheelStep(now){
+    const elapsed=clamp(now-wheelTime,8,90);
+    wheelTime=now;
+    const step=Math.abs(pending)<1?pending:pending*(1-Math.exp(-elapsed/45));
+    pending-=step;
+    scene.orbit(0,0,step,wheelX,wheelY);
+    wheelFrame=pending?win.requestAnimationFrame(wheelStep):0;
+    if(!playing)draw();
+  }
+  function reset() {stopWheel();scene.reset();cameraMode(false);}
   toggle.onclick=()=>{
-    if(!playing && time>=60){time=0;reset();}
+    if(!playing && time>=60)time=0;
     play(!playing);draw();
   };
   function seek(seconds){
@@ -3091,8 +3181,9 @@ function createPlayer(root, graph, settings, openNote, previous={}, changeStyle,
     slow=0;scene.resize(quality);draw();
   };
   canvas.onpointerdown=e=>{
-    if(e.button!==0)return;
-    drag={x:e.clientX,y:e.clientY,moved:false};
+    if(!e.isPrimary || (e.button!==0 && e.button!==2))return;
+    stopWheel();
+    drag={x:e.clientX,y:e.clientY,moved:false,pan:e.button===2 || e.shiftKey};
     canvas.setPointerCapture(e.pointerId);
     hover=null;showHit();
   };
@@ -3100,26 +3191,43 @@ function createPlayer(root, graph, settings, openNote, previous={}, changeStyle,
     if(!drag){hover=[e.offsetX,e.offsetY];showHit();return;}
     const dx=e.clientX-drag.x,dy=e.clientY-drag.y;
     if(!drag.moved && Math.hypot(dx,dy)<4)return;
-    drag={x:e.clientX,y:e.clientY,moved:true};
-    scene.orbit(dx,dy);cameraMode(true);
+    drag.x=e.clientX;drag.y=e.clientY;drag.moved=true;
+    scene.orbit(dx,dy,0,undefined,undefined,drag.pan);cameraMode(true);
     if(!playing)draw();
   };
   canvas.onpointerleave=()=>{hover=null;showHit();};
   canvas.onlostpointercapture=()=>{drag=null;};
   canvas.onpointerup=e=>{
-    if(drag && !drag.moved) {
+    if(drag && !drag.moved && !drag.pan) {
       const hit=scene.pick(e.offsetX,e.offsetY);
       if(hit)openNote(hit.path);
     }
     drag=null;
   };
+  canvas.oncontextmenu=e=>e.preventDefault();
   canvas.onwheel=e=>{
     e.preventDefault();
-    scene.orbit(0,0,e.deltaY*(e.deltaMode===1?18:1),e.offsetX,e.offsetY);cameraMode(true);draw();
+    if(!e.deltaY)return;
+    const unit=e.deltaMode===1?18:e.deltaMode===2?canvas.clientHeight:1;
+    const delta=e.deltaY*unit;
+    if(planar){
+      scene.orbit(0,0,delta,e.offsetX,e.offsetY);
+      draw();return;
+    }
+    // Chromium reports pinch as ctrl+wheel in small logarithmic deltas.
+    wheelX=e.offsetX;wheelY=e.offsetY;
+    if(pending*delta<0)pending=0;
+    pending=clamp(pending+delta*(e.ctrlKey?6.25:1),-3000,3000);
+    if(!wheelFrame){
+      scene.orbit(0,0);cameraMode(true);
+      wheelTime=win.performance.now();
+      wheelFrame=win.requestAnimationFrame(wheelStep);
+    }
   };
   function setVisible(show) {
     if(disposed || show===visible)return;
     visible=show;
+    if(!show)stopWheel();
     play(playing);
     if(show){
       // Measure the populated date panel before fitting Flat.
@@ -3133,6 +3241,7 @@ function createPlayer(root, graph, settings, openNote, previous={}, changeStyle,
   function close() {
     if(disposed)return;
     disposed=true;
+    stopWheel();
     win.cancelAnimationFrame(raf);
     canvas.removeEventListener('webglcontextlost',contextLost);
     canvas.removeEventListener('webglcontextrestored',contextRestored);
@@ -3188,7 +3297,7 @@ function createPlayer(root, graph, settings, openNote, previous={}, changeStyle,
   const themeObserver=planar?new win.MutationObserver(refreshTheme):null;
   themeObserver?.observe(doc.body,{attributes:true,attributeFilter:['class','style']});
   themeObserver?.observe(doc.documentElement,{attributes:true,attributeFilter:['class','style']});
-  const player={scene,style,showPanels,adjust,close,seek,pause:()=>play(false),setGraph,recolor,setVisible,resize,refreshTheme,get graph(){return graph;},
+  const player={scene,style,showPanels,adjust,close,seek,pause:()=>{stopWheel();play(false);},setGraph,recolor,setVisible,resize,refreshTheme,get graph(){return graph;},
     state:()=>({time,playing,choice,visible,highlighted:graph.groups[selected]?.name})};
   function contextLost(e){
     e.preventDefault();
