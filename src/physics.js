@@ -1,6 +1,6 @@
 // Special projections of the shared motion track. Rebuild only on a graph
 // change. Every pose and every damped impulse is a function of timeline time.
-const physicsStyles={modes:normalModes};
+const physicsStyles={modes:normalModes,potential:potentialWells};
 
 function physicsModel(notes,edges,groups,makeStyle){
   const hubs=groups.map(g=>({size:g.size,rank:0}));
@@ -151,15 +151,16 @@ function physicsGPU(gl,canvas,frame,model,name,resources){
     if(u.time)gl.uniform1f(u.time,frame.t);
     return u;
   }
-  function draw(shader,mode,n,steps=1,edges=false){
+  function draw(shader,mode,n,steps=1,edges=false,configure){
     if(!n)return;
     const u=use(shader);
+    if(configure)configure(u);
     if(u.steps)gl.uniform1f(u.steps,steps-(mode===gl.LINE_STRIP?1:0));
     gl.bindVertexArray(edges?lines:empty);
     gl.drawArraysInstanced(mode,0,steps,n);
   }
   const program=(v,f=physicsLine)=>pipeline(physicsHead+v,f);
-  const render=model().style.gpu({gl,program,draw,model,frame});
+  const render=model().style.gpu({gl,program,draw,model,frame,bind,textures});
   function outputTo(t){
     gl.bindFramebuffer(gl.FRAMEBUFFER,t?.fb??null);
     gl.viewport(0,0,t?.w??canvas.width,t?.h??canvas.height);

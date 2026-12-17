@@ -6,7 +6,7 @@ const {once}=require('node:events');
 const fs=require('node:fs');
 const run=require('./browser.cjs');
 const fps=24,seconds=8;
-const physics=['modes'];
+const physics=['modes','potential'];
 
 async function film(name,draw){
   const ff=spawn('ffmpeg',['-hide_banner','-loglevel','error','-y','-f','image2pipe','-c:v','mjpeg',

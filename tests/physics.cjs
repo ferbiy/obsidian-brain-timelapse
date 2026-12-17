@@ -3,7 +3,7 @@
 const {chromium}=require(process.env.PLAYWRIGHT_PATH||'playwright');
 const assert=require('node:assert/strict');
 const run=require('./browser.cjs');
-const styles=['modes'];
+const styles=['modes','potential'];
 async function check(page,seek){
   for(const style of styles){
     await page.selectOption('.bt-style',style);

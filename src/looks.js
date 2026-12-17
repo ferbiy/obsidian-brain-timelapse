@@ -6,7 +6,8 @@ function styleNames(tr) {
     constellation:tr('Constellation','Сузір’я'),
     ink:tr('Ink','Туш'),
     wow:'Wow',
-    modes:tr('Normal Modes','Нормальні моди')
+    modes:tr('Normal Modes','Нормальні моди'),
+    potential:tr('Potential','Потенціал')
   };
 }
 const planarStyle=style=>style==='flat'||style==='ink';
