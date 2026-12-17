@@ -68,7 +68,16 @@ Requires Obsidian desktop 1.5.0 or later. [Інструкція українсь
 
 ### BRAT
 
-This option needs a published GitHub release. Install and enable BRAT, use its **Add beta plugin** action, paste the repository URL, and add the plugin. Then enable **Brain timelapse** in Community plugins. BRAT handles downloads separately from the timelapse.
+BRAT is a community plugin that installs and updates plugins straight from GitHub.
+
+1. In Obsidian, open **Settings → Community plugins** and turn on community plugins if needed.
+2. Select **Browse**, search for **BRAT** (by TfTHacker), then install and enable it.
+3. Open **Settings → BRAT**, select **Add beta plugin** and paste `ferbiy/obsidian-brain-timelapse`. If asked for a version, choose the latest.
+4. Check that **Brain timelapse** is enabled under **Community plugins**.
+
+If you installed the plugin manually or with `git clone`, remove the old `.obsidian/plugins/brain-timelapse/` folder first. This also resets the plugin's settings and saved layout. Your notes are not affected.
+
+To update, run BRAT's command for checking beta plugin updates, or enable automatic updates in its settings. BRAT handles downloads separately from the timelapse.
 
 ## Explore the graph
 
