@@ -87,6 +87,7 @@ class TimelapseView extends ItemView {
     const ui=[settings.style,settings.language,settings.groupBy,settings.quality,settings.duration].join('/');
     if(this.player && this.ui===ui){
       this.player.setGraph(graph);
+      if(this.exportPending)this.openExport();
       return;
     }
     this.ui=ui;
@@ -97,9 +98,9 @@ class TimelapseView extends ItemView {
     this.player=createPlayer(this.root,graph,settings,path=>{
       const file=this.app.vault.getAbstractFileByPath(path);
       if(file instanceof TFile)void this.app.workspace.getLeaf('tab').openFile(file);
-    },state,value=>this.plugin.configure('style',value),()=>this.openExport());
+    },state,value=>this.plugin.configure('style',value),()=>this.openExport(),(key,value)=>this.plugin.configure(key,value));
     this.player.setVisible(this.visible);
-    if(this.exportPending){this.exportPending=false;this.openExport();}
+    if(this.exportPending)this.openExport();
   }
   openExport(){
     if(!this.player){
@@ -109,6 +110,11 @@ class TimelapseView extends ItemView {
       return;
     }
     if(this.exportDialog)return;
+    // Export captures a layout snapshot. Wait for a just-edited slider
+    // even if the debounce timer has not started the worker yet.
+    const {graph}=this.player,{settings}=this.plugin;
+    this.exportPending=graph.nodeSize!==settings.nodeSize || graph.groupSpacing!==settings.groupSpacing;
+    if(this.exportPending)return;
     this.player.pause();
     this.exportDialog=new ExportModal(this);
     this.exportDialog.open();
@@ -137,6 +143,23 @@ class TimelapseSettings extends PluginSettingTab {
     dropdownRow('language',tr('Language','Мова'),{auto:tr('Auto','Авто'),en:'English',uk:'Українська'});
     dropdownRow('style',tr('Style','Стиль'),styleNames(tr));
     dropdownRow('quality',tr('Quality','Якість'),{auto:tr('Auto','Авто'),low:tr('Low','Низька'),high:tr('High','Висока')});
+    for(const [key,name] of Object.entries(scaleNames(tr))){
+      const setting=row(name);
+      setting.addSlider(slider=>{
+        slider.setLimits(.5,2,.1).setValue(s[key]);
+        const out=element(setting.controlEl,'output','multiple');
+        const update=value=>{
+          out.textContent=multiple(value);
+          slider.sliderEl.setAttribute('aria-valuetext',out.textContent);
+        };
+        label(slider.sliderEl,name);
+        update(s[key]);
+        slider.onChange(value=>{update(value);p.configure(key,value);});
+        setting.addExtraButton(b=>b.setIcon('rotate-ccw').setTooltip(tr('Reset','Скинути')).onClick(()=>{
+          slider.setValue(1);update(1);p.configure(key,1);
+        }));
+      });
+    }
     row(tr('Animation length in seconds','Тривалість анімації в секундах')).addText(t=>{
       t.inputEl.type='number'; t.inputEl.min='1';t.inputEl.max='3600';
       t.setValue(String(s.duration));
@@ -198,6 +221,7 @@ class BrainTimelapse extends Plugin {
     }));
     const data=await this.loadData() || {};
     this.settings={...DEFAULTS,...data.settings};
+    for(const key of Object.keys(graphScales(DEFAULTS)))this.settings[key]=scaleValue(this.settings[key]);
     for(const key of ['keys','excluded'])if(typeof this.settings[key]!=='string')this.settings[key]=DEFAULTS[key];
     if(!Number.isInteger(this.settings.duration)||this.settings.duration<1||this.settings.duration>3600)this.settings.duration=60;
     if(!this.settings.colors || typeof this.settings.colors!=='object')this.settings.colors={};
@@ -225,7 +249,8 @@ class BrainTimelapse extends Plugin {
     this.register(()=>{
       this.closed=true;
       this.stopWork();
-      if(this.colorTimer){
+      if(this.scaleTimer || this.colorTimer){
+        clearTimeout(this.scaleTimer);
         clearTimeout(this.colorTimer);
         this.colorTimer=null;
         this.persist();
@@ -276,6 +301,23 @@ class BrainTimelapse extends Plugin {
     return leaf;
   }
   configure(key,value){
+    if(Object.hasOwn(graphScales(DEFAULTS),key)){
+      value=scaleValue(value);
+      if(this.settings[key]===value)return;
+      this.settings={...this.settings,[key]:value};
+      const views=this.views();
+      for(const v of views)v.player?.adjust(key,value);
+      clearTimeout(this.scaleTimer);
+      this.scaleTimer=setTimeout(()=>{this.scaleTimer=null;this.persist();},180);
+      if(key==='linkThickness')return;
+      // Preserve the note index across a burst, including a superseded worker.
+      // A vault event drops this snapshot via refresh() before the next build.
+      const current=views.find(v=>v.player && v.seen===this.revision);
+      this.layoutVersion++;
+      this.motion={};this.positions={};this.flatPositions={};
+      this.refresh(false,this.pendingGraph??current?.player.graph);
+      return;
+    }
     const before=this.tr;
     this.settings={...this.settings,[key]:value};
     if(key==='style'){
@@ -283,7 +325,7 @@ class BrainTimelapse extends Plugin {
       const current=this.views().find(v=>v.visible && v.player && v.seen===this.revision);
       // Reuse the indexed graph when it is current. A hidden tab may still
       // hold coordinates from the other layout, so let it catch up on show.
-      if(!current || this.job || this.timer){this.refresh();return;}
+      if(!current || this.job || this.timer){this.refresh(false,this.pendingGraph);return;}
       this.revision++;
       void this.rebuild(current.player.graph);
       return;
@@ -332,7 +374,8 @@ class BrainTimelapse extends Plugin {
     this.job=null;
     for(const view of this.views())view.progress?.(null);
   }
-  refresh(full=false){
+  refresh(full=false,indexed){
+    this.pendingGraph=indexed;
     this.stopWork();
     this.full ||= full;
     this.revision++;
@@ -345,7 +388,7 @@ class BrainTimelapse extends Plugin {
     if(this.job || this.timer || visible.every(v=>v.seen===this.revision))return;
     this.timer=setTimeout(()=>{
       this.timer=null;
-      void this.rebuild();
+      void this.rebuild(this.pendingGraph);
     },this.full?0:280);
   }
   metadataReady(){
@@ -373,6 +416,7 @@ class BrainTimelapse extends Plugin {
       const graph=indexed?{...indexed,nodes:indexed.nodes.map(n=>({...n}))}:
         await readGraph(this.app,this.settings,this.memo,()=>signal.aborted);
       if(!graph || signal.aborted)return;
+      Object.assign(graph,graphScales(this.settings));
       const hash=graphHash(graph,this.settings);
       const views=this.views().filter(v=>v.visible);
       if(!views.length)return;
@@ -389,11 +433,12 @@ class BrainTimelapse extends Plugin {
       });
       if(!result || signal.aborted)return;
       this.full=false;
+      graph.linkThickness=this.settings.linkThickness;
       graph.frames=result.frames;
       const last=graph.frames.at(-1)?.xyz,positions={};
       for(const [i,n] of graph.nodes.entries()){
         const j=i*(flat?2:3);
-        n.p=positions[n.path]=flat?[last[j],last[j+1],flatRadius(n),+n.ring,n.group]:
+        n.p=positions[n.path]=flat?[last[j],last[j+1],flatRadius(n,graph.nodeSize),+n.ring,n.group]:
           [last[j]*.004,last[j+1]*.004,last[j+2]*.004,+n.ring,n.group];
       }
       if(result.cache!==this.motion[mode]){
@@ -422,6 +467,7 @@ class BrainTimelapse extends Plugin {
       }
     } finally {
       if(this.job===job){
+        this.pendingGraph=null;
         this.job=null;
         for(const view of this.views())view.progress?.(null);
       }

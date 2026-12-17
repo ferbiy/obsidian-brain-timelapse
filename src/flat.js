@@ -44,11 +44,13 @@ function makeFlatScene(canvas,graph,quality,output){
   }
   function setGraph(next){
     const indices=new Map(next.groups.map((g,i)=>[g.name,i]));
+    frame.width=linkWidth(next.linkThickness);
     groups=next.groups;
     sample=motionTrack(next,2);
-    spacing=screenSpacing(next.nodes.length);
+    spacing=screenSpacing(next.nodes.length,next.groupSpacing);
+    const nodeScale=markerScale(next);
     nodes=next.nodes.map((n,i)=>({
-      i,r:flatRadius(n)*(n.ring?.94:.84),t:n.t,linkT:n.linkT,approx:n.approx,group:indices.get(n.group),title:n.title,path:n.path
+      i,r:markerRadius(n,nodeScale)*(n.ring?1.13:.847),t:n.t,linkT:n.linkT,approx:n.approx,group:indices.get(n.group),title:n.title,path:n.path
     }));
     edges=next.edges;
     hoverNode=hoverGroup=-1;
@@ -56,7 +58,7 @@ function makeFlatScene(canvas,graph,quality,output){
   }
   function project(){
     bounds=sample(frame.t,frame.count);
-    fit=Math.min(rect.w/bounds.width,rect.h/bounds.height,4.5)*.775;
+    fit=Math.min(rect.w/bounds.width,rect.h/bounds.height,4.5)*.815;
     scale=fit/zoom;
     ox=rect.left+rect.w/2+panX-bounds.x*scale;
     oy=rect.top+rect.h/2+panY-bounds.y*scale;
@@ -98,7 +100,8 @@ function makeFlatScene(canvas,graph,quality,output){
     const focus=hoverNode>=0 && hoverNode<frame.count?nodes[hoverNode]:null;
     const group=hoverGroup>=0?hoverGroup:selection;
     const filtered=!!focus || group>=0;
-    const density=Math.min(1,Math.sqrt(1000/Math.max(1,frame.links)));
+    const width=frame.width;
+    const density=Math.min(1,Math.sqrt(1000/Math.max(1,frame.links)))/Math.sqrt(Math.max(1,width));
     const neighbors=new Set();
     // Batch quiet links by kind. A single stroke also bounds opacity where
     // many nearly coincident links would otherwise build up a grey patch.
@@ -110,7 +113,7 @@ function makeFlatScene(canvas,graph,quality,output){
       const age=frame.t-q.linkT;
       if(!filtered && age<1.10){
         c.strokeStyle=groups[q.group].color;
-        c.lineWidth=1.2;
+        c.lineWidth=1.2*width;
         c.globalAlpha=(.1+.67*(1-age/1.10)**2)*Math.sqrt(density);
         c.beginPath();c.moveTo(p.px,p.py);c.lineTo(q.px,q.py);c.stroke();
       }else{
@@ -119,13 +122,13 @@ function makeFlatScene(canvas,graph,quality,output){
       }
     }
     c.strokeStyle=line;
-    c.lineWidth=.68;
+    c.lineWidth=.68*width;
     c.globalAlpha=.135*density*(filtered?.19:1);c.stroke(cross);
-    c.lineWidth=.83;
+    c.lineWidth=.83*width;
     c.globalAlpha=.32*density*(filtered?.19:1);c.stroke(local);
     if(filtered){
       c.strokeStyle=focus?accent:groups[group].color;
-      c.globalAlpha=focus?.94:.54;c.lineWidth=focus?1.65:1.04;c.stroke(lit);
+      c.globalAlpha=focus?.94:.54;c.lineWidth=width*(focus?1.65:1.04);c.stroke(lit);
     }
     for(let i=0;i<frame.count;i++){
       const n=nodes[i],r=n.size,x=n.px,y=n.py;
@@ -172,6 +175,7 @@ function makeFlatScene(canvas,graph,quality,output){
     },
     mode:'Canvas 2D',place,paint,pick,setGraph,refreshTheme,
     resize(next){quality=next;resize(next);},
+    setThickness(value){frame.width=linkWidth(value);},
     setColors(next){groups=next;},
     select(i){selection=i;},
     hoverNode(hit){const i=hit?.i??-1;if(i!==hoverNode){hoverNode=i;draw();}},

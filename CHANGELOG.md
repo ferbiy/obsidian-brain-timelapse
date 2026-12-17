@@ -2,6 +2,8 @@
 
 ## 0.4.0
 
+- Increased the default gap between groups by about 37% on the synthetic vault, reduced the base node radius by 21% and made links 1.7× thicker with softer opacity.
+- Added **Group spacing**, **Node size** and **Link thickness** sliders to settings and the graph toolbar for all eight styles. Spacing and size recalculate motion while preserving playback. Link thickness updates immediately.
 - Added Normal Modes, Potential and Collapse in the graph tab, settings and video export. All three follow the live force layout and support group selection, seeking, camera controls and Share-safe export.
 - Added vibrating strings, a deforming grid of gravitational wells and particle filaments between groups. Each effect responds to new links and has a simpler Canvas 2D fallback.
 - Added eight-second synthetic clips, a side-by-side comparison and offline WebGL and video checks.

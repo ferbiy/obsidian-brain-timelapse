@@ -2,6 +2,22 @@
 
 The installable files are in `release/0.4.0/`. The CommonJS entry point is generated from readable source using only Node built-ins. The plugin reads live Markdown files and resolved links. Plugin data holds settings, path-keyed positions and separate compressed 3D and Flat keyframes.
 
+## Group spacing, node size and link thickness
+
+On the 1,500-note synthetic vault, the new default increased the median gap by **37.1% in 3D** and **37.0% in Flat**. At the final frame, each core group gets a radius equal to its members’ median distance from its centroid in the layout plane. We subtract both radii from each pair’s centroid distance, then take each group’s smallest gap and report the median. The outer ring is excluded. The previous gaps were 28.8213 and 36.3634 layout units. Actual spacing depends on the vault’s links.
+
+| Group spacing | Gap, 3D / Flat | Two-second contraction, 3D / Flat | Note travel, 3D / Flat | Group travel, 3D / Flat |
+| --- | ---: | ---: | ---: | ---: |
+| 0.5× | 31.4 / 35.9 | 50.4% / 54.4% | 19.3% / 21.4% | 20.8% / 22.4% |
+| 1.0× | 39.5 / 49.8 | 48.7% / 52.7% | 20.8% / 23.7% | 24.6% / 25.4% |
+| 2.0× | 67.0 / 69.4 | 46.5% / 49.1% | 23.2% / 24.8% | 25.1% / 29.7% |
+
+The base radius fell 21%. Projection, degree, available space and zoom affect the size on screen. Links use 1.7× their prior width with reduced opacity. The physics styles use instanced triangle strips for links so WebGL drivers with a one-pixel line limit can show the difference. Existing example images and videos predate these adjustments.
+
+At all three spacing levels, `node tests/motion.cjs` passed the motion, hull and angle checks. Across the original five styles, `node tests/motion-browser.cjs` found no overlapping pairs at the sampled times. The worst median nearest-neighbor distance was 2.85 radii at 1,500 notes and 2.18 at 10,000. Minimum final coverage was 10.17% and 5.17% respectively. The physics styles share the 3D solver and use their own projections, where strings, wells and filaments can overlap.
+
+`node tests/spacing.cjs` checks both sets of controls, layout progress, saved values, reset, narrow panes, paused and running playback, and export during a pending adjustment. A burst of spacing and size changes ran one worker without scanning the vault again. Link thickness changed the rendered pixels in all eight styles while preserving keyframes and projected positions.
+
 ## Physics styles
 
 Compare the [paired stills](styles/physics.jpg) or play the eight-second clips for [Normal Modes](motion/modes.mp4), [Potential](motion/potential.mp4) and [Collapse](motion/collapse.mp4). All six stills and three silent clips were drawn by the plugin’s export renderer from the 1,500-note synthetic vault, with every overlay hidden. The stills show 29 and 60 seconds. Each clip starts at 34 seconds and decodes to 192 frames at 1280 × 720, 24 fps.
@@ -12,9 +28,9 @@ Side-by-side reviews of mid-growth and final frames against the studio stills le
 
 ### Interaction and motion checks
 
-`node tests/physics.cjs --check` passed in offline Chromium. All three kept the existing worker result, changed with the camera and group selection, recovered after forced WebGL context loss and returned identical image snapshots on repeated seeks and after graph replacement. The 5-note vault also ran with WebGL disabled. At 30 seconds, all 42 sampled note markers in each style picked the expected file. Of 821 projected centers, 821 were inside the tab in Normal Modes and Potential and 819 in Collapse.
+`node tests/physics.cjs --check` passed in offline Chromium. All three kept the existing worker result, changed with the camera and group selection, recovered after forced WebGL context loss and returned identical image snapshots on repeated seeks and after graph replacement. The 5-note vault also ran with WebGL disabled. At 30 seconds, all 42 sampled note markers in each style picked the expected file. Of 821 projected centers, 821 were inside the tab in Normal Modes and Potential and 820 in Collapse.
 
-To isolate the extra motion that each style adds to the underlying springs, the test held the solver keyframes and camera fixed and removed links from the latest 0.56 seconds. It compared the endpoints of links aged 0.14–0.56 seconds at five points in the animation. The median shift was **14.1 CSS pixels** for Normal Modes, **7.5** for Potential and **9.0** for Collapse at 1440 × 900.
+To isolate the extra motion that each style adds to the underlying springs, the test held the solver keyframes and camera fixed and removed links from the latest 0.56 seconds. It compared the endpoints of links aged 0.14–0.56 seconds at five points in the animation. The median shift was **14.1 CSS pixels** for Normal Modes, **7.8** for Potential and **8.5** for Collapse at 1440 × 900.
 
 ### Throughput and laptop estimate
 
@@ -22,14 +38,14 @@ To isolate the extra motion that each style adds to the underlying springs, the 
 
 | Style | Notes and quality | CPU WebGL fps | Placement ms | Vertices per frame, thousands | Illustrative hardware fps |
 | --- | --- | ---: | ---: | ---: | ---: |
-| Normal Modes | 2,000 High | 3.13 | 1.36 | 440 | 60 |
-| Potential | 2,000 High | 3.82 | 5.83 | 419 | 55–60 |
-| Collapse | 2,000 High | 3.35 | 1.30 | 806 | 47–60 |
-| Normal Modes | 10,000 Low | 1.98 | 4.81 | 720 | 43–60 |
-| Potential | 10,000 Low | 2.55 | 9.19 | 332 | 50–60 |
-| Collapse | 10,000 Low | 1.51 | 6.47 | 470 | 50–60 |
+| Normal Modes | 2,000 High | 3.59 | 1.02 | 588 | 60 |
+| Potential | 2,000 High | 3.82 | 6.22 | 615 | 44–60 |
+| Collapse | 2,000 High | 3.34 | 1.25 | 1,002 | 40–60 |
+| Normal Modes | 10,000 Low | 1.38 | 5.24 | 940 | 36–54 |
+| Potential | 10,000 Low | 2.32 | 9.55 | 592 | 39–51 |
+| Collapse | 10,000 Low | 1.21 | 6.85 | 730 | 39–55 |
 
-**The 60 fps target still needs a laptop test.** The last column is a conditional budget for a 60 Hz display. It assumes the measured placement time, 4 ms for uploads, rasterization, bloom and compositing, and an effective 50–100 million shader vertices per second. For example, 806,000 vertices at 100 million per second take 8.06 ms, leaving 7.31 ms after 1.30 ms of placement in a 16.67 ms frame. The assumed GPU rates and 4 ms allowance are unmeasured. Overdraw in Collapse, expensive vertex functions, display scaling and power limits can lower throughput considerably. Software WebGL missed the real-time target in every case. See the [hardware test procedure](TEST-IN-OBSIDIAN.md#physics-styles-and-real-gpu-performance).
+**The 60 fps target still needs a laptop test.** The last column is a conditional budget for a 60 Hz display. It assumes the measured placement time, 4 ms for uploads, rasterization, bloom and compositing, and an effective 50–100 million shader vertices per second. For example, 1,002,000 vertices at 100 million per second take 10.02 ms, leaving 5.40 ms after 1.25 ms of placement in a 16.67 ms frame. The assumed GPU rates and 4 ms allowance are unmeasured. Overdraw in Collapse, expensive vertex functions, display scaling and power limits can lower throughput considerably. Software WebGL missed the real-time target in every case. See the [hardware test procedure](TEST-IN-OBSIDIAN.md#physics-styles-and-real-gpu-performance).
 
 ## Video export
 
@@ -51,29 +67,29 @@ The clock leaves 1.25 seconds after each note enters before its links appear. Th
 
 | Median | 3D | Flat | Target |
 | --- | ---: | ---: | ---: |
-| Link contraction | 44.2% | 48.9% | ≥30% |
-| Note travel | 20.2% | 22.7% | ≥15% |
-| Group travel | 22.7% | 23.6% | ≥10% |
+| Link contraction | 48.7% | 52.7% | ≥30% |
+| Note travel | 20.8% | 23.7% | ≥15% |
+| Group travel | 24.6% | 25.4% | ≥10% |
 
-A control replay started from identical particles at five points in time, then withheld new springs. On 73 links the median contraction with new springs was 37.0% in 3D and 39.8% in Flat. With springs withheld it was 2.8% and 3.8%. In the [fixed close-up](motion/link-pull.mp4), an illustrative pair moves from 276 to 48 CSS pixels apart in two seconds.
+A control replay started from identical particles at five points in time, then withheld new springs. On 73 links the median contraction with new springs was 39.8% in 3D and 53.8% in Flat. With springs withheld it was 1.7% and 1.5%. In the [fixed close-up](motion/link-pull.mp4), an illustrative pair moves from 276 to 48 CSS pixels apart in two seconds.
 
-The convex hulls of the core centroids filled 69.9% and 69.8% of their bounding rectangles, with aspect ratios of 1.61 and 1.89. The share of centroid pairs within five degrees of horizontal or vertical was 0% and 14.3%. The largest mean resultant length for fourfold, sixfold and eightfold angles was 0.23 and 0.47, below the 0.65 test limit. A regular lattice would concentrate directions at repeated angles.
+The convex hulls of the core centroids filled 70.5% and 69.2% of their bounding rectangles, with aspect ratios of 1.72 and 1.94. The share of centroid pairs within five degrees of horizontal or vertical was 14.3% and 9.5%. The largest mean resultant length for fourfold, sixfold and eightfold angles was 0.26 and 0.47, below the 0.65 test limit. A regular lattice would concentrate directions at repeated angles.
 
 ## Camera and screen density for the original five styles
 
-The camera follows smoothed 2.5th to 97.5th percentile core coordinates. A soft projection at the edges keeps outliers on the canvas. `node tests/motion-browser.cjs` samples the default camera at 30 Hz for 60 seconds at 1440 × 900. Screenshots at 27.875 seconds matched byte for byte after different slider jumps and direct seeks in every style. No non-finite projections appeared. The largest displacement between consecutive samples was 23.63 CSS pixels, within the 24-pixel bound.
+The camera follows smoothed 2.5th to 97.5th percentile core coordinates. A soft projection at the edges keeps outliers on the canvas. `node tests/motion-browser.cjs` samples the default camera at 30 Hz for 60 seconds at 1440 × 900. Screenshots at 27.875 seconds matched byte for byte after different slider jumps and direct seeks in every style. No non-finite projections appeared. The largest displacement between consecutive samples across all three spacing levels was 22.83 CSS pixels, within the 24-pixel bound.
 
 At 8, 18, 30, 45 and 60 seconds, **0% of projected pairs overlapped** in all styles. Final coverage is the summed area of visible discs divided by the whole frame area, excluding glow and links. The gap column gives the median center-to-nearest-center distance in CSS pixels and as a multiple of the median node radius. The target is at most three radii. The 10,000-note check uses 20,000 links. All five final projections passed with zero overlapping pairs.
 
 | Style | On-screen contraction | 1,500 coverage | 1,500 gap | 10,000 coverage | 10,000 gap |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Classic | 44.7% | 14.2% | 14.44 px / 2.17× | 6.0% | 3.03 px / 2.01× |
-| Flat | 49.0% | 13.6% | 14.63 px / 2.29× | 8.2% | 3.67 px / 2.02× |
-| Constellation | 43.5% | 13.3% | 13.90 px / 2.16× | 6.1% | 3.06 px / 2.00× |
-| Ink | 44.3% | 15.8% | 15.79 px / 2.26× | 9.2% | 3.87 px / 2.01× |
-| Wow | 45.1% | 15.8% | 14.88 px / 2.12× | 6.1% | 2.99 px / 2.04× |
+| Classic | 48.9% | 10.3% | 12.92 px / 2.40× | 5.3% | 2.81 px / 2.03× |
+| Flat | 52.4% | 10.4% | 13.15 px / 2.49× | 7.7% | 3.53 px / 2.03× |
+| Constellation | 47.2% | 10.3% | 12.53 px / 2.34× | 5.4% | 2.83 px / 2.05× |
+| Ink | 49.0% | 10.6% | 14.56 px / 2.66× | 8.5% | 3.75 px / 2.02× |
+| Wow | 49.2% | 10.9% | 12.97 px / 2.36× | 5.3% | 2.74 px / 2.05× |
 
-At the final frame the vertical span between outermost centers was 71–75% of the full tab height, with room for the toolbar and slider. It was 62–70% at eight seconds when the vault was still sparse. The [original five style clips](motion/) cover seconds 24–32 at 24 fps. The [hero GIF](media/hero.gif) is five seconds long at 960 × 540 and 5,447,123 bytes.
+The table uses the default 1.0× spacing. At the final frame the vertical span between outermost centers was 71–78% of the full tab height, with room for the toolbar and slider. It was 65–73% at eight seconds when the vault was still sparse. The [original five style clips](motion/) cover seconds 24–32 at 24 fps. The [hero GIF](media/hero.gif) is five seconds long at 960 × 540 and 5,447,123 bytes.
 
 ## Worker and cache
 
@@ -81,9 +97,9 @@ A cold run of `node tests/motion.cjs` measured key generation, relaxation and 16
 
 | Notes | Links | Frames | 3D time | 3D bytes | Flat time | Flat bytes |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 1,500 | 3,069 | 201 | 1,415 ms | 1,294,551 | 1,224 ms | 867,796 |
-| 2,000 | 4,000 | 204 | 1,971 ms | 1,936,554 | 1,910 ms | 1,295,728 |
-| 10,000 | 20,000 | 113 | 6,096 ms | 5,977,467 | 6,299 ms | 3,987,703 |
+| 1,500 | 3,069 | 201 | 1,132 ms | 1,294,552 | 973 ms | 867,817 |
+| 2,000 | 4,000 | 204 | 1,866 ms | 1,936,557 | 1,699 ms | 1,295,715 |
+| 10,000 | 20,000 | 113 | 5,058 ms | 5,977,485 | 4,923 ms | 3,987,703 |
 
 The first row uses the generated vault. The larger cases use eight synthetic groups. Both layouts reused 188 of 201 frames after deleting the last link at fixed birth times and produced the same packed data as a cold rebuild. An early edit, a change to ring membership or a change to the link activation schedule can invalidate more frames.
 

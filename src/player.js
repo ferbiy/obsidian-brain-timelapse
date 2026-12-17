@@ -36,7 +36,16 @@ function label(el,name) {
 function formatTime(seconds) {
   return Math.floor(seconds/60)+':'+String(Math.floor(seconds%60)).padStart(2,'0');
 }
-function createPlayer(root, graph, settings, openNote, previous={}, changeStyle, openExport) {
+function scaleNames(tr){
+  return {
+    groupSpacing:tr('Group spacing','Відстань між групами'),
+    nodeSize:tr('Node size','Розмір вузлів'),
+    linkThickness:tr('Link thickness','Товщина зв’язків')
+  };
+}
+const multiple=value=>value.toFixed(1)+'×';
+
+function createPlayer(root, graph, settings, openNote, previous={}, changeStyle, openExport, changeScale) {
   const doc=root.ownerDocument, win=doc.defaultView, tr=translator(settings);
   const {duration,style}=settings;
   const planar=planarStyle(style);
@@ -110,6 +119,48 @@ function createPlayer(root, graph, settings, openNote, previous={}, changeStyle,
     select.value=fallback?'low':choice;
   }
   updateQualityMenu();
+  const tune=button(tools,'tune',tr('Graph appearance','Вигляд графа'),'sliders-horizontal');
+  const panel=element(tools,'div','adjustments');
+  const controlsByKey=new Map();
+  for(const [key,name] of Object.entries(scaleNames(tr))){
+    const row=element(panel,'label','adjustment');
+    element(row,'span',null,name);
+    const out=element(row,'output');
+    const input=element(row,'input',key);
+    input.type='range';input.min='.5';input.max='2';input.step='.1';
+    label(input,name);
+    const update=value=>{
+      input.value=String(value);out.textContent=multiple(value);
+      input.setAttribute('aria-valuetext',out.textContent);
+    };
+    update(settings[key]);
+    controlsByKey.set(key,update);
+    input.oninput=()=>changeScale(key,+input.value);
+  }
+  const defaults=button(panel,'reset-scales',tr('Reset to defaults','Відновити типові значення'));
+  defaults.textContent=defaults.title;
+  defaults.onclick=()=>{for(const key of controlsByKey.keys())changeScale(key,1);};
+  function showPanel(open){
+    panel.hidden=!open;
+    tune.setAttribute('aria-expanded',String(open));
+  }
+  showPanel(false);
+  tune.onclick=()=>showPanel(panel.hidden);
+  function closePanel(e){
+    if(!panel.hidden && !panel.contains(e.target) && !tune.contains(e.target))showPanel(false);
+  }
+  tools.onkeydown=e=>{
+    if(e.key==='Escape' && !panel.hidden){showPanel(false);tune.focus();e.stopPropagation();}
+  };
+  doc.addEventListener('pointerdown',closePanel,true);
+  function adjust(key,value){
+    controlsByKey.get(key)(value);
+    if(key==='linkThickness'){
+      graph={...graph,linkThickness:value};
+      scene.setThickness(value);
+      draw();
+    }
+  }
   const exportLabel=tr('Export video','Експорт відео');
   const exportButton=button(tools,'export',exportLabel,'download');
   element(exportButton,'span',null,exportLabel);
@@ -321,6 +372,7 @@ function createPlayer(root, graph, settings, openNote, previous={}, changeStyle,
     canvas.removeEventListener('webglcontextlost',contextLost);
     canvas.removeEventListener('webglcontextrestored',contextRestored);
     themeObserver?.disconnect();
+    doc.removeEventListener('pointerdown',closePanel,true);
     scene.dispose();
     delete root.dataset.style;
     empty(root);
@@ -370,7 +422,7 @@ function createPlayer(root, graph, settings, openNote, previous={}, changeStyle,
   const themeObserver=planar?new win.MutationObserver(refreshTheme):null;
   themeObserver?.observe(doc.body,{attributes:true,attributeFilter:['class','style']});
   themeObserver?.observe(doc.documentElement,{attributes:true,attributeFilter:['class','style']});
-  const player={scene,style,close,seek,pause:()=>play(false),setGraph,recolor,setVisible,resize,refreshTheme,get graph(){return graph;},
+  const player={scene,style,adjust,close,seek,pause:()=>play(false),setGraph,recolor,setVisible,resize,refreshTheme,get graph(){return graph;},
     state:()=>({time,playing,choice,visible,highlighted:graph.groups[selected]?.name})};
   function contextLost(e){
     e.preventDefault();

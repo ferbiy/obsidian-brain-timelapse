@@ -53,6 +53,7 @@ function physicsModel(notes,edges,groups,makeStyle){
     style.project(notes,hubs,data,frame,screen,view,links);
     for(let i=0;i<count;i++){
       const n=notes[i],k=i*16;
+      data[k+2]*=frame.marker;
       points.x[i]=data[k];points.y[i]=data[k+1];points.r[i]=Math.max(1,data[k+2]);
       data[k+3]=n.light;
       data[k+12]=n.custom?parseInt(n.hex.slice(1),16):-1;
@@ -90,6 +91,26 @@ const physicsLine=`
 in vec3 light;
 void main(){frag=vec4(light,1.);}
 `;
+// Unlike native WebGL lines, an instanced strip has a reliable pixel
+// width on every driver. Fade a half-pixel fringe on either side.
+const bandVertex=`
+out float lateral;
+vec4 band(vec4 center,vec2 tangent){
+  float side=float(gl_VertexID%2)*2.-1.;
+  lateral=side*(thickness+.9)*.5;
+  vec2 normal=normalize(vec2(-tangent.y,tangent.x)+vec2(.000001));
+  center.xy+=normal*lateral*vec2(2.,-2.)/(scale*viewport);
+  return center;
+}
+`;
+const bandFragment=`
+in vec3 light;
+in float lateral;
+void main(){
+  float coverage=clamp(.5*(thickness+1.)-abs(lateral),0.,1.);
+  frag=vec4(light*coverage/sqrt(max(1.,thickness)),1.);
+}`;
+
 function physicsResolve(film,bloom='.32'){return `
 in vec2 uv;
 uniform sampler2D sceneTex, nearTex, farTex, hazeTex;
@@ -149,6 +170,7 @@ function physicsGPU(gl,canvas,frame,model,name,resources){
     if(u.viewport)gl.uniform2fv(u.viewport,viewport);
     if(u.exposure)gl.uniform1f(u.exposure,exposure);
     if(u.scale)gl.uniform1f(u.scale,scale);
+    if(u.thickness)gl.uniform1f(u.thickness,frame.width);
     if(u.time)gl.uniform1f(u.time,frame.t);
     return u;
   }
@@ -156,12 +178,14 @@ function physicsGPU(gl,canvas,frame,model,name,resources){
     if(!n)return;
     const u=use(shader);
     if(configure)configure(u);
-    if(u.steps)gl.uniform1f(u.steps,steps-(mode===gl.LINE_STRIP?1:0));
+    const strip=mode===gl.TRIANGLE_STRIP;
+    if(u.steps)gl.uniform1f(u.steps,steps-(strip||mode===gl.LINE_STRIP?1:0));
     gl.bindVertexArray(edges?lines:empty);
-    gl.drawArraysInstanced(mode,0,steps,n);
+    gl.drawArraysInstanced(mode,0,strip?2*steps:steps,n);
   }
   const program=(v,f=physicsLine)=>pipeline(physicsHead+v,f);
-  const render=model().style.gpu({gl,program,draw,model,frame,bind,textures});
+  const ribbon=v=>program(bandVertex+v,bandFragment);
+  const render=model().style.gpu({gl,program,ribbon,draw,model,frame,bind,textures});
   function outputTo(t){
     gl.bindFramebuffer(gl.FRAMEBUFFER,t?.fb??null);
     gl.viewport(0,0,t?.w??canvas.width,t?.h??canvas.height);

@@ -35,11 +35,11 @@ function cosmicWeb(){
       n.gain=.63*power*n.grow*(n.ring?.7:1)*hub*(1+n.hit+3*n.hot)*sqrt(density);
     }
   }
-  function gpu({gl,program,draw,frame}){
-    const spine=program(webCurve),dust=program('#define PARTICLES\n'+webCurve);
+  function gpu({gl,program,ribbon,draw,frame}){
+    const spine=ribbon(webCurve),dust=program('#define PARTICLES\n'+webCurve);
     const cores=program(webPoint,webGlow),cloud=program(webDust);
     return high=>{
-      draw(spine,gl.LINE_STRIP,frame.links,high?49:13,true);
+      draw(spine,gl.TRIANGLE_STRIP,frame.links,high?49:13,true);
       draw(dust,gl.POINTS,frame.links,high?112:6,true);
       draw(cloud,gl.POINTS,frame.count,high?80:8);
       draw(cores,gl.POINTS,frame.count);
@@ -57,9 +57,10 @@ void main(){
   uint id=uint(gl_InstanceID),key=id*523u+uint(gl_VertexID);
   float h=hash1(id+112u),j=hash1(id+24u);
   float age=time-edge.z,grow=smoothstep(0.,.56,age);
-  float u=float(gl_VertexID)/steps;
 #ifdef PARTICLES
-  u+=hash1(key)/steps;
+  float u=(float(gl_VertexID)+hash1(key))/steps;
+#else
+  float u=float(gl_VertexID/2)/steps;
 #endif
   u*=grow;
   float v=4.*u*(1.-u);
@@ -87,15 +88,19 @@ void main(){
   float w=(.36+v*(2.+10.*j))*(1.9-.9*grow);
   vec2 scatter=vec2(hash1(key+211u),hash1(key+423u))*2.-1.;
   float band=hash1(key+72u);
-  pos+=scatter*w*(band<.49?.95:band<.80?3.9:10.);
+  pos+=scatter*w*sqrt(thickness)*(band<.49?.95:band<.80?3.9:10.);
   float strength=hash1(key+600u);
   gl_PointSize=1.;
   gain*=scale*scale*(.41+sq(sq(strength))*5.2);
 #else
   gain*=.86*scale;
+  vec2 tangent=mix(mix(c+bend-p.xy,d-c-.2*bend,u),mix(d-c-.2*bend,q.xy-d-.8*bend,u),u);
+  gl_Position=band(position(pos),tangent);
 #endif
   light=vec3(gain*exposure*max(p.w,q.w));
+#ifdef PARTICLES
   gl_Position=position(pos);
+#endif
 }`;
 const webPoint=`
 out vec3 light;

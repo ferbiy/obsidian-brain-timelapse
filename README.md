@@ -94,6 +94,14 @@ Hollow points mark the two approximate sources. Exact here means the plugin foun
 
 ## Settings
 
+Open **Graph appearance** in the tab toolbar or go to **Settings → Brain timelapse**. All eight styles and video exports use the same three sliders. Each runs from 0.5× to 2.0× in steps of 0.1×. **Reset to defaults** in the toolbar restores all three to 1.0×.
+
+- **Group spacing** moves clusters closer together or farther apart.
+- **Node size** changes the dots and the room each note needs in the layout.
+- **Link thickness** changes line width immediately.
+
+After you adjust spacing or size, the graph shows progress while it recalculates motion. You can keep watching or stay paused at the same time.
+
 Open **Settings → Brain timelapse** to change the language (English by default, Ukrainian or automatic from the app language), duration (60 seconds by default, 1–3,600 seconds), quality, date properties, excluded folders and group colors. Separate properties and exclusions with commas. Folder names match at any depth, ignoring case. Paths with slashes are relative to the vault root. The defaults exclude `_templates` and `templates`.
 
 Groups use top-level folders, with root files in `(root)`. Switch to the first tag reported by Obsidian to group by tag, with a separate group for untagged files. Changing the grouping resets the layout. Moving a note to another group recalculates its position. In 3D, second-level folders influence depth. A group with at least 15% of the notes and fewer than 0.3 distinct incident links per note uses an outer ring in the force layout. The physics styles project these notes as smaller, scattered marks. An internal link counts once for this calculation.
@@ -127,6 +135,7 @@ export PLAYWRIGHT_PATH=/path/to/node_modules/playwright
 node tests/browser.cjs
 node tests/styles.cjs
 node tests/motion-browser.cjs
+node tests/spacing.cjs
 node tests/physics.cjs
 node tests/render-motion.cjs
 node tests/mux.cjs

@@ -25,6 +25,13 @@ Run on Obsidian desktop 1.5.0 and a current version. Record the app and installe
 6. In each style, check that the camera follows growing groups and links tug on existing notes. Pause at 26 seconds, jump forward and backward, then return to 26 seconds without changing the camera. The positions should match. Watch the [link close-up](motion/link-pull.mp4) for a comparison. Expect groups to move together as links form. Check that the core fills the pane and dots stay distinct. Compare Classic’s float, Constellation’s twinkle, Ink’s drawn strokes and Wow’s pulses.
 7. Switch between Classic and Flat after adding a linked note. Verify that both `positions` and `flatPositions` in plugin data catch up on use, that a rename or deletion affects both, and that reopening Flat reuses its positions.
 
+## Graph appearance
+
+1. Pause halfway and select a group. Open **Graph appearance** in the toolbar. Drag **Group spacing** from 0.5× to 2.0×. Expect one progress indicator after dragging stops, wider gaps and the same time and selection.
+2. Play the animation and change **Node size** in settings. Check that the motion recalculates and playback continues. Switch to Flat and a physics style. Verify both use the new values.
+3. Pause and move **Link thickness**. Check that links change immediately, dots stay put and no progress indicator appears. Check the export preview, then reopen the vault to verify persistence.
+4. In a narrow pane, use **Reset to defaults** to restore 1.0× on all three sliders. Press Escape to close the panel.
+
 ## Physics styles and real GPU performance
 
 1. Compare [mid-growth and final frames](styles/physics.jpg) on the generated vault. In Normal Modes, follow a bright attachment as the connected strings quiver together. In Potential, check that amber points stay on the grid and new links climb the slope. In Collapse, look for a bright front moving along a filament and new halos contracting. The shapes can overlap. Click the attachment or core to open its note.

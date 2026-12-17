@@ -5,7 +5,7 @@ function makeScene(canvas, graph, quality, style, force2D=false, exportSize=null
   const physics=physicsStyles[style];
   let model;
   let panX=0,panY=0;
-  let edges,events,poses,colors,sample,spacing,bounds,energy;
+  let edges,events,poses,colors,sample,spacing,bounds,energy,nodeScale;
   const H=1080, focal=1530, TAU=2*Math.PI;
   let W,ox,oy,pad,selection=-1,angles=null,zoom=1,view,frozen;
   const {sin,cos,sqrt,max,min,pow}=Math;
@@ -37,6 +37,10 @@ function makeScene(canvas, graph, quality, style, force2D=false, exportSize=null
   function setGraph(next){
     const indices=new Map(next.groups.map((g,i)=>[g.name,i]));
     edges=next.edges;
+    frame.width=linkWidth(next.linkThickness);
+    nodeScale=markerScale(next);
+    frame.marker=.79*(next.nodeSize??1);
+    frame.foldScale=.94/Math.pow(next.groupSpacing??1,.21);
     state=914136;
     events=next.nodes.map(n=>({
       ...n,pos:n.p.slice(0,3),category:indices.get(n.group),phase:rand()*TAU,
@@ -45,7 +49,7 @@ function makeScene(canvas, graph, quality, style, force2D=false, exportSize=null
     poses=new Float32Array(512*Math.ceil(events.length/128));
     colors=new Float32Array(poses.length);
     sample=motionTrack(next,3,style);
-    spacing=screenSpacing(events.length);
+    spacing=screenSpacing(events.length,next.groupSpacing);
     energy=new Float32Array(events.length);
     if(physics)model=physicsModel(events,edges,next.groups,physics);
     bufferSeed=state;
@@ -91,7 +95,7 @@ function makeScene(canvas, graph, quality, style, force2D=false, exportSize=null
     if(frozen)return frozen.view;
     const r=basis(planar?[0,0,0]:angles||flight(t));
     if(angles)return {r,eye:angles.eye,focus:angles.eye[2]};
-    const fit=min((W-pad)*.76/bounds.width,H*.67/bounds.height);
+    const fit=min((W-pad)*(physics?.76:.80)/bounds.width,H*(physics?.67:.715)/bounds.height);
     const eye=[.004*bounds.x,.004*bounds.y,.004*focal/fit];
     if(planar)return {r,eye,fit:fit/.004/zoom};
     eye[2]+=.004*(bounds.depth*.55+.025*bounds.height);
@@ -106,10 +110,10 @@ function makeScene(canvas, graph, quality, style, force2D=false, exportSize=null
       const f=planar?view.fit:focal/max(.055,depth);
       const dx=f*(p[0]-view.eye[0]),dy=f*(p[1]-view.eye[1]);
       const z=frozen?.zoom??zoom;
-      const lens=rimScale(dx*z,dy*z,(W-pad)*.48,H*.376);
+      const lens=rimScale(dx*z,dy*z,(W-pad)*.48,H*.395);
       x[i]=ox+panX+dx*lens;
       y[i]=oy+panY-dy*lens;
-      const size=flatRadius(n)*.004*f*(stars?.79:planar?.82:quiet?.82:.87);
+      const size=markerRadius(n,nodeScale)*.004*f*(stars?.819:planar?.79:quiet?.817:.835);
       r[i]=depth<=.055 && !planar?0:min(13,size)*(.55+.45*clamp(poses[j+3]*4))*(1+.27*clamp(energy[i],-.6,1.3));
     }
     spacing.separate(frame.count);
@@ -368,7 +372,7 @@ function makeScene(canvas, graph, quality, style, force2D=false, exportSize=null
     function use(shader,v){
       gl.useProgram(shader.prog);uniforms=shader.map;
       const u=uniforms;
-      const values={time:frame.t,late:frame.late,focus:v.focus,activeWave:frame.activity,
+      const values={thickness:frame.width,time:frame.t,late:frame.late,focus:v.focus,activeWave:frame.activity,
         beat:frame.wave,highMode:+high,stars:+stars,store:quiet?1:store,scale:h/H};
       for(const name in values)if(u[name])gl.uniform1f(u[name],values[name]);
       if(u.screen)gl.uniform2f(u.screen,W,H);
@@ -539,6 +543,7 @@ function makeScene(canvas, graph, quality, style, force2D=false, exportSize=null
     lost(){return gl?.isContextLost();},
     reset(){angles=null;zoom=1;panX=panY=0;},
     refreshTheme(){if(planar){previousSize=null;resize(quality);}},
+    setThickness(value){frame.width=linkWidth(value);},
     select(i){selection=i;},
     screenPoint(i){return project(i)?.map(x=>x*canvas.clientHeight/H);}
   };

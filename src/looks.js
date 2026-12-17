@@ -114,7 +114,7 @@ function drawingSurface(canvas,style,frame,scene) {
     const pts=Array.from({length:frame.count},(_,i)=>project(i));
     const simplify=!high || frame.count>3500;
     c.lineCap=ink?'round':'butt';
-    c.lineWidth=ink?.84:stars?.65:wow?1.35:1;
+    const fade=1/Math.sqrt(Math.max(1,frame.width));
     c.strokeStyle=line;
     const density=Math.min(1,Math.sqrt(1900/Math.max(1,frame.links)));
     for(let i=0;i<frame.links;i++){
@@ -124,8 +124,8 @@ function drawingSurface(canvas,style,frame,scene) {
       const age=frame.t-events[b].linkT;
       const weight=events[a].category===events[b].category?.68:.22;
       const fresh=clamp(1-age/1.26);
-      c.globalAlpha=(opacity*weight*density+.57*fresh*fresh)*(active?1:.08)*(events[b].ring?.48:1)*clamp(age*10);
-      c.lineWidth=ink?.84+1.26*fresh:stars?.65:wow?1.35:1;
+      c.globalAlpha=fade*(opacity*weight*density+.57*fresh*fresh)*(active?1:.08)*(events[b].ring?.48:1)*clamp(age*10);
+      c.lineWidth=frame.width*(ink?.84+1.26*fresh:stars?.65:wow?1.35:1);
       if(!ink)c.strokeStyle=events[b].hex;
       c.beginPath();c.moveTo(p[0],p[1]);
       if(wow){

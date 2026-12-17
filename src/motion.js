@@ -1,11 +1,11 @@
 // The solver and the renderer use the same units for positions and disc radii.
-function flatRadius(n){
-  return n.ring ? 2.45+.35*Math.sqrt(Math.min(8,n.degree)) : 3.05+.68*Math.sqrt(Math.min(18,n.degree));
+function flatRadius(n,nodeSize=1){
+  return .79*nodeSize*(n.ring ? 2.45+.35*Math.sqrt(Math.min(8,n.degree)) : 3.05+.68*Math.sqrt(Math.min(18,n.degree)));
 }
 
 // Keyframes follow birth order. The prefix hash includes the activation
 // schedule because a changed clock may move a spring to another step.
-function motionPlan(nodes,edges,flat){
+function motionPlan(nodes,edges,flat,{groupSpacing=1,nodeSize=1}={}){
   const n=nodes.length;
   const stride=n<=200?1:n<=400?2:n<=800?4:n<=1600?8:n<=2400?12:n<=3500?18:Math.ceil(n/76);
   const frames=[];
@@ -18,7 +18,7 @@ function motionPlan(nodes,edges,flat){
     frames.push({count,t,links:link,key:[count,link,hash>>>0].join('/')});
   }
   const subdivisions=Math.max(1,Math.floor(180/Math.max(1,n)));
-  add(12);add(+flat);add(+(n>3500));
+  add(13);add(Math.round(groupSpacing*10));add(Math.round(nodeSize*10));add(+flat);add(+(n>3500));
   for(const [i,p] of nodes.entries()){
     string(p.path);string(p.group);string(p.sub||'');string(p.date);add(+p.ring);
     while(seen<edges.length && edges[seen][1]===i)add(edges[seen++][0]+1);
@@ -56,13 +56,14 @@ function unpackFrame(frame){
 
 // Damped particles with a short-range repulsion grid. No home positions:
 // a group's centre is measured again from its members at each iteration.
-function* motionSteps({nodes,edges,plan,flat,prefix},progress){
+function* motionSteps({nodes,edges,plan,flat,prefix,groupSpacing=1,nodeSize=1},progress){
   const {sin,cos,sqrt,min,max,PI}=Math;
   const dim=flat?2:3,N=nodes.length,large=N>3500;
   const frames=prefix.slice(),byName=new Map(),groups=[],points=[];
   const born=new Int32Array(edges.length),degree=new Uint32Array(N);
   const grid=new Map(),next=new Int32Array(N);
   const rounds=large?5:9;
+  const separation=.92+.24*groupSpacing;
   let links=0,core=0,ring=0;
   function random(i){
     let x=Math.imul(i+1327,0x9e3779b1);
@@ -83,7 +84,7 @@ function* motionSteps({nodes,edges,plan,flat,prefix},progress){
         if(d2>=529)continue;
         const d=sqrt(d2+.0001);
         const gap=(p.r+q.r)*1.16;
-        const force=(.24*max(0,gap-d)+.68*(1-d/23)**2*(p.g===q.g?1:2.1))/d;
+        const force=(.24*max(0,gap-d)+.68*(1-d/23)**2*(p.g===q.g?1:2.1*groupSpacing))/d;
         p.fx+=a*force;p.fy+=b*force;q.fx-=a*force;q.fy-=b*force;
       }
     }
@@ -109,7 +110,7 @@ function* motionSteps({nodes,edges,plan,flat,prefix},progress){
       const g=groups[i];
       for(let j=0;j<i;j++){
         const h=groups[j],x=g.x-h.x,y=g.y-h.y,d=sqrt(.74*x*x+1.36*y*y+.001);
-        const f=.0036*max(0,(g.radius+h.radius)*1.09-d)/d;
+        const f=.0036*max(0,(g.radius+h.radius)*separation-d)/d;
         g.fx+=x*f;g.fy+=y*f;h.fx-=x*f;h.fy-=y*f;
       }
     }
@@ -149,7 +150,7 @@ function* motionSteps({nodes,edges,plan,flat,prefix},progress){
     if(k===prefix.length-1){restore(prefix[k]);continue;}
     const size=sqrt(max(1,core)),halo=12+5.1*sqrt(core+.4*ring);
     for(const p of points){
-      p.r=flatRadius({degree:degree[p.i],ring:p.ring});
+      p.r=flatRadius({degree:degree[p.i],ring:p.ring},nodeSize);
       p.vx=p.vy=p.vz=0;
     }
     for(let step=0;step<rounds;step++){
@@ -211,7 +212,7 @@ function* motionSteps({nodes,edges,plan,flat,prefix},progress){
 
 async function motionJob(graph,cache,signal,flat,progress){
   const {nodes,edges}=graph;
-  const plan=motionPlan(nodes,edges,flat);
+  const plan=motionPlan(nodes,edges,flat,graph);
   const dim=flat?2:3;
   const prefix=[];
   for(const [k,s] of plan.entries()){
@@ -224,7 +225,7 @@ async function motionJob(graph,cache,signal,flat,progress){
   if(!plan.length)return {cache:null,plan,frames:[],reused:0};
   const hit=prefix.length===plan.length && cache.hash===plan.at(-1).key && cache.frames.length===plan.length;
   if(!hit)progress?.(prefix.length/plan.length);
-  const next=hit?cache:await runWorker({plan,flat,prefix,edges,
+  const next=hit?cache:await runWorker({plan,flat,prefix,edges,groupSpacing:graph.groupSpacing,nodeSize:graph.nodeSize,
     nodes:nodes.map(({source,group,sub,ring})=>({source,group,sub,ring}))},signal,progress);
   if(!next || signal.aborted)return null;
   const frames=next.frames.map((packed,k)=>{

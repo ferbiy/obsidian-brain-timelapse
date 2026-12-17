@@ -2,8 +2,15 @@ const { Plugin, Modal, ItemView, PluginSettingTab, Setting, Notice, TFile, norma
 const DEFAULTS = {
   keys: 'date, created, date_created, dates, published',
   excluded: '_templates, templates', groupBy: 'folder', language: 'en',
+  groupSpacing: 1, nodeSize: 1, linkThickness: 1,
   duration: 60, style: 'classic', quality: 'auto', colors: {}
 };
+function graphScales({groupSpacing=1,nodeSize=1,linkThickness=1}){
+  return {groupSpacing,nodeSize,linkThickness};
+}
+function scaleValue(value){
+  return Number.isFinite(value)?clamp(Math.round(value*10)/10,.5,2):1;
+}
 const PALETTE = ['#ff7960','#48baff','#ff506d','#b089ff','#43edd3',
   '#f774c4','#ffc074','#618eff','#a5ffac','#c0d0e4'];
 const list = s => s.split(',').map(x => x.trim()).filter(Boolean);
@@ -131,7 +138,7 @@ async function readGraph(app, settings, memo=new WeakMap(), cancelled=()=>false)
     n.ring = g.size >= .15*nodes.length && g.links < .3*g.size;
     n.hex = g.color;
   }
-  return {nodes, edges, groups, months:timing(nodes, edges)};
+  return {nodes, edges, groups, months:timing(nodes, edges),...graphScales(settings)};
 }
 
 // A small calendar budget crosses quiet gaps. The rest follows births and link arrivals.
@@ -168,6 +175,7 @@ function graphHash({nodes,edges},settings){
     for(let i=0;i<value.length;i++)add(value.charCodeAt(i));
   }
   string(settings.language);string(settings.groupBy);string(settings.quality);
+  add(Math.round(settings.groupSpacing*10));add(Math.round(settings.nodeSize*10));
   add(settings.duration);add(nodes.length);add(edges.length);
   for(const n of nodes){
     string(n.path);string(n.date);string(n.group);string(n.sub);add(+n.approx);add(n.bytes);

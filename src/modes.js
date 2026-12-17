@@ -12,7 +12,7 @@ function normalModes(notes,hubs){
     for(const [j,g] of hubs.entries()){
       // A central group can carry a longer fold across the open space.
       const central=Math.exp(-(g.x*g.x+g.y*g.y)/28500);
-      g.width=(1+.64*central)*size*clamp(sqrt(g.size/largest),.28,1);
+      g.width=frame.foldScale*(1+.64*central)*size*clamp(sqrt(g.size/largest),.28,1);
       g.angle=j*2.39+.65+view.r[2]+.16*sin(frame.t*.24+j);
       g.seed=j*1.72;
     }
@@ -59,11 +59,11 @@ function normalModes(notes,hubs){
       data[k]+=dx;data[k+1]+=dy;data[k+4]+=dx;data[k+5]+=dy;
     }
   }
-  function gpu({gl,program,draw,frame}){
-    const strings=program(modesLoop),curves=program(modesLink),dots=program(modesPoint,modesGlow);
+  function gpu({gl,program,ribbon,draw,frame}){
+    const strings=program(modesLoop),curves=ribbon(modesLink),dots=program(modesPoint,modesGlow);
     return high=>{
       draw(strings,gl.LINE_STRIP,frame.count,high?145:49);
-      draw(curves,gl.LINE_STRIP,frame.links,high?37:11,true);
+      draw(curves,gl.TRIANGLE_STRIP,frame.links,high?37:11,true);
       draw(dots,gl.POINTS,frame.count);
     };
   }
@@ -96,14 +96,15 @@ void main(){
   int a=int(edge.x),b=int(edge.y);
   vec4 p=record(a,0),q=record(b,0),s=record(a,1),t=record(b,1);
   float age=time-edge.z,grow=smoothstep(0.,.48,age);
-  float u=grow*float(gl_VertexID)/steps;
+  float u=grow*float(gl_VertexID/2)/steps;
   float span=(q.x-p.x)*(.18+.07*edge.w);
   vec2 c=mix(s.xy,p.xy,.23)+s.zw*span,d=mix(t.xy,q.xy,.23)-t.zw*span;
   float pulse=exp(-sq((u-grow)*12.)-age*3.)*3.5;
   float h=hash1(uint(gl_InstanceID)+11u);
   light=mix(vec3(.09,.89,.755),vec3(.89,.988,.956),h)*
     ((.053-.014*edge.w)*(.24+2.*h*h)+pulse)*grow*max(p.w,q.w)*exposure*scale;
-  gl_Position=position(bezier(p.xy,c,d,q.xy,u));
+  vec2 tangent=mix(mix(c-p.xy,d-c,u),mix(d-c,q.xy-d,u),u);
+  gl_Position=band(position(bezier(p.xy,c,d,q.xy,u)),tangent);
 }`;
 const modesPoint=`
 out vec3 light;

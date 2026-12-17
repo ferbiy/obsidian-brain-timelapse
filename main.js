@@ -5,8 +5,15 @@ const { Plugin, Modal, ItemView, PluginSettingTab, Setting, Notice, TFile, norma
 const DEFAULTS = {
   keys: 'date, created, date_created, dates, published',
   excluded: '_templates, templates', groupBy: 'folder', language: 'en',
+  groupSpacing: 1, nodeSize: 1, linkThickness: 1,
   duration: 60, style: 'classic', quality: 'auto', colors: {}
 };
+function graphScales({groupSpacing=1,nodeSize=1,linkThickness=1}){
+  return {groupSpacing,nodeSize,linkThickness};
+}
+function scaleValue(value){
+  return Number.isFinite(value)?clamp(Math.round(value*10)/10,.5,2):1;
+}
 const PALETTE = ['#ff7960','#48baff','#ff506d','#b089ff','#43edd3',
   '#f774c4','#ffc074','#618eff','#a5ffac','#c0d0e4'];
 const list = s => s.split(',').map(x => x.trim()).filter(Boolean);
@@ -134,7 +141,7 @@ async function readGraph(app, settings, memo=new WeakMap(), cancelled=()=>false)
     n.ring = g.size >= .15*nodes.length && g.links < .3*g.size;
     n.hex = g.color;
   }
-  return {nodes, edges, groups, months:timing(nodes, edges)};
+  return {nodes, edges, groups, months:timing(nodes, edges),...graphScales(settings)};
 }
 
 // A small calendar budget crosses quiet gaps. The rest follows births and link arrivals.
@@ -171,6 +178,7 @@ function graphHash({nodes,edges},settings){
     for(let i=0;i<value.length;i++)add(value.charCodeAt(i));
   }
   string(settings.language);string(settings.groupBy);string(settings.quality);
+  add(Math.round(settings.groupSpacing*10));add(Math.round(settings.nodeSize*10));
   add(settings.duration);add(nodes.length);add(edges.length);
   for(const n of nodes){
     string(n.path);string(n.date);string(n.group);string(n.sub);add(+n.approx);add(n.bytes);
@@ -258,13 +266,13 @@ function changePaths(positions,oldPath,newPath) {
 
 // src/motion.js
 // The solver and the renderer use the same units for positions and disc radii.
-function flatRadius(n){
-  return n.ring ? 2.45+.35*Math.sqrt(Math.min(8,n.degree)) : 3.05+.68*Math.sqrt(Math.min(18,n.degree));
+function flatRadius(n,nodeSize=1){
+  return .79*nodeSize*(n.ring ? 2.45+.35*Math.sqrt(Math.min(8,n.degree)) : 3.05+.68*Math.sqrt(Math.min(18,n.degree)));
 }
 
 // Keyframes follow birth order. The prefix hash includes the activation
 // schedule because a changed clock may move a spring to another step.
-function motionPlan(nodes,edges,flat){
+function motionPlan(nodes,edges,flat,{groupSpacing=1,nodeSize=1}={}){
   const n=nodes.length;
   const stride=n<=200?1:n<=400?2:n<=800?4:n<=1600?8:n<=2400?12:n<=3500?18:Math.ceil(n/76);
   const frames=[];
@@ -277,7 +285,7 @@ function motionPlan(nodes,edges,flat){
     frames.push({count,t,links:link,key:[count,link,hash>>>0].join('/')});
   }
   const subdivisions=Math.max(1,Math.floor(180/Math.max(1,n)));
-  add(12);add(+flat);add(+(n>3500));
+  add(13);add(Math.round(groupSpacing*10));add(Math.round(nodeSize*10));add(+flat);add(+(n>3500));
   for(const [i,p] of nodes.entries()){
     string(p.path);string(p.group);string(p.sub||'');string(p.date);add(+p.ring);
     while(seen<edges.length && edges[seen][1]===i)add(edges[seen++][0]+1);
@@ -315,13 +323,14 @@ function unpackFrame(frame){
 
 // Damped particles with a short-range repulsion grid. No home positions:
 // a group's centre is measured again from its members at each iteration.
-function* motionSteps({nodes,edges,plan,flat,prefix},progress){
+function* motionSteps({nodes,edges,plan,flat,prefix,groupSpacing=1,nodeSize=1},progress){
   const {sin,cos,sqrt,min,max,PI}=Math;
   const dim=flat?2:3,N=nodes.length,large=N>3500;
   const frames=prefix.slice(),byName=new Map(),groups=[],points=[];
   const born=new Int32Array(edges.length),degree=new Uint32Array(N);
   const grid=new Map(),next=new Int32Array(N);
   const rounds=large?5:9;
+  const separation=.92+.24*groupSpacing;
   let links=0,core=0,ring=0;
   function random(i){
     let x=Math.imul(i+1327,0x9e3779b1);
@@ -342,7 +351,7 @@ function* motionSteps({nodes,edges,plan,flat,prefix},progress){
         if(d2>=529)continue;
         const d=sqrt(d2+.0001);
         const gap=(p.r+q.r)*1.16;
-        const force=(.24*max(0,gap-d)+.68*(1-d/23)**2*(p.g===q.g?1:2.1))/d;
+        const force=(.24*max(0,gap-d)+.68*(1-d/23)**2*(p.g===q.g?1:2.1*groupSpacing))/d;
         p.fx+=a*force;p.fy+=b*force;q.fx-=a*force;q.fy-=b*force;
       }
     }
@@ -368,7 +377,7 @@ function* motionSteps({nodes,edges,plan,flat,prefix},progress){
       const g=groups[i];
       for(let j=0;j<i;j++){
         const h=groups[j],x=g.x-h.x,y=g.y-h.y,d=sqrt(.74*x*x+1.36*y*y+.001);
-        const f=.0036*max(0,(g.radius+h.radius)*1.09-d)/d;
+        const f=.0036*max(0,(g.radius+h.radius)*separation-d)/d;
         g.fx+=x*f;g.fy+=y*f;h.fx-=x*f;h.fy-=y*f;
       }
     }
@@ -408,7 +417,7 @@ function* motionSteps({nodes,edges,plan,flat,prefix},progress){
     if(k===prefix.length-1){restore(prefix[k]);continue;}
     const size=sqrt(max(1,core)),halo=12+5.1*sqrt(core+.4*ring);
     for(const p of points){
-      p.r=flatRadius({degree:degree[p.i],ring:p.ring});
+      p.r=flatRadius({degree:degree[p.i],ring:p.ring},nodeSize);
       p.vx=p.vy=p.vz=0;
     }
     for(let step=0;step<rounds;step++){
@@ -470,7 +479,7 @@ function* motionSteps({nodes,edges,plan,flat,prefix},progress){
 
 async function motionJob(graph,cache,signal,flat,progress){
   const {nodes,edges}=graph;
-  const plan=motionPlan(nodes,edges,flat);
+  const plan=motionPlan(nodes,edges,flat,graph);
   const dim=flat?2:3;
   const prefix=[];
   for(const [k,s] of plan.entries()){
@@ -483,7 +492,7 @@ async function motionJob(graph,cache,signal,flat,progress){
   if(!plan.length)return {cache:null,plan,frames:[],reused:0};
   const hit=prefix.length===plan.length && cache.hash===plan.at(-1).key && cache.frames.length===plan.length;
   if(!hit)progress?.(prefix.length/plan.length);
-  const next=hit?cache:await runWorker({plan,flat,prefix,edges,
+  const next=hit?cache:await runWorker({plan,flat,prefix,edges,groupSpacing:graph.groupSpacing,nodeSize:graph.nodeSize,
     nodes:nodes.map(({source,group,sub,ring})=>({source,group,sub,ring}))},signal,progress);
   if(!next || signal.aborted)return null;
   const frames=next.frames.map((packed,k)=>{
@@ -494,6 +503,23 @@ async function motionJob(graph,cache,signal,flat,progress){
 }
 
 // src/playback.js
+const linkWidth=(value=1)=>1.7*value;
+
+// Wider group pressure also enlarges the camera bounds. Compensate for
+// that zoom so the spacing control does not double as a size control.
+function markerScale(graph){
+  const offset=(graph.groupSpacing??1)-1;
+  // At five figures the typical dot is already near a pixel in radius.
+  const dense=clamp((graph.nodes.length-2500)/7500);
+  const zoom=1+.19*offset+.085*offset*offset+.11*Math.max(0,offset)**2;
+  return (graph.nodeSize??1)*zoom*(1+.26*dense);
+}
+
+// Keep hubs easy to find among the smaller markers.
+function markerRadius(n,scale){
+  return flatRadius(n,scale)*(1+.08*clamp(n.degree-5,0,6));
+}
+
 // Centred cubic Hermite interpolation with tangents adjusted for the two
 // neighbouring time intervals. All random-access samples use the same path.
 function motionTrack(graph,dim,style=dim===2?'flat':'classic'){
@@ -550,11 +576,11 @@ function motionTrack(graph,dim,style=dim===2?'flat':'classic'){
         const y=b.xyz[j],x=a.xyz[j]??y,p=prev.xyz[j]??x;
         let v=cubic(p,x,y,after.xyz[j])*pulse;
         v+=wobble*Math.cos(phase+2.1*d);
-        // Flat overshoots a spring's arrival just a little. Wow adds a
+        // Flat follows the spring closely. Wow adds a
         // shorter rebound, while the stars ease through the same turn.
         const q=after.xyz[j];
         const curvature=(p-2*x+y)*(1-s)+(x-2*y+q)*s;
-        v+=curvature*(spring?-.045:stars?.20:wow?.015:ink?.055:.09);
+        v+=curvature*(spring?.045:stars?.20:wow?.015:ink?.055:.09);
         if(wow)v+=.32*s*(1-s)*(y-x);
         if(fly<1){
           const center=cubic(prev.centres[h]||a.centres[h],a.centres[h]||b.centres[h],b.centres[h],after.centres[h]);
@@ -564,7 +590,7 @@ function motionTrack(graph,dim,style=dim===2?'flat':'classic'){
         coords[i*3+d]=v;
       }
     }
-    const width=Math.max(115,box[2]-box[0]),height=Math.max(90,box[3]-box[1]);
+    const width=Math.max(138,box[2]-box[0]),height=Math.max(113,box[3]-box[1]);
     return {coords,width,height,x:(box[0]+box[2])/2,y:(box[1]+box[3])/2,depth:box[4]};
   }
   return sample;
@@ -581,14 +607,18 @@ function rimScale(x,y,w,h){
 // Resolve interpolation crossings and perspective foreshortening in screen
 // space, independent of the order of previous seeks. The final pass limits
 // the two visible radii to their available separation, including at birth.
-function screenSpacing(length){
+function screenSpacing(length,groupSpacing=1){
   const next=new Int32Array(length),grid=new Map();
   const x=new Float32Array(length),y=new Float32Array(length),r=new Float32Array(length);
   const ax=new Float32Array(length),ay=new Float32Array(length);
   function separate(count){
     let width=1;
     for(let i=0;i<count;i++)width=Math.max(width,2.4*r[i]);
-    const rounds=count>3500?1:3;
+    // With wide gaps, dense clouds occupy less of the screen. Resolve more
+    // crossings before shrinking their discs in the final safety pass.
+    const wide=groupSpacing>1;
+    const rounds=count>3500 && !wide?1:3;
+    const stiffness=.31+.16*Math.max(0,groupSpacing-1),softness=.12-.07*Math.max(0,groupSpacing-1);
     for(let pass=0;pass<=rounds;pass++){
       grid.clear();
       ax.fill(0,0,count);ay.fill(0,0,count);
@@ -604,7 +634,7 @@ function screenSpacing(length){
               const factor=d/gap;
               r[i]*=factor;r[j]*=factor;
             }else{
-              const f=.31*(gap-d)/Math.sqrt(d2+.12*gap*gap);
+              const f=stiffness*(gap-d)/Math.sqrt(d2+softness*gap*gap);
               ax[i]+=dx*f;ay[i]+=dy*f;ax[j]-=dx*f;ay[j]-=dy*f;
             }
           }
@@ -625,7 +655,7 @@ function screenSpacing(length){
 const head=`#version 300 es
 precision highp float;
 precision highp int;
-uniform float time,late,activeWave,beat,focus,scale,store,highMode;
+uniform float thickness,time,late,activeWave,beat,focus,scale,store,highMode;
 uniform vec2 res, origin, screen;
 uniform mat3 rotateView;
 uniform vec3 eye;
@@ -811,6 +841,7 @@ void main(){
  float coc=blur(v.z);
  float w=ids.w*clamp(3.9/max(v.z,.2),.55,3.8);
  if(dendrite)w*=.14+.86*h*h;
+ else w*=thickness;
  float stretch=1.+(dendrite?0.:1.8*flash*exp(-sq((u-head)*7.)));
  float fringe=max(.85/scale,w*stretch+.65/scale+min(3.,.52*coc));
  gl_Position=clip(project(v)+perp*side*fringe,v.z);
@@ -818,6 +849,7 @@ void main(){
  float alpha=ctrl.w*max(matchTopic(ids.x),matchTopic(ids.y));
  if(dendrite)alpha*=pow(h,.68)*(1.-.33*late);
  else alpha+=.25*flash*max(matchTopic(ids.x),matchTopic(ids.y));
+ if(!dendrite)alpha/=sqrt(max(1.,thickness));
  if(ring>.5)alpha*=mix(1.,.51,late);
  pulse=vec4(u,head,wave,relay);
  shape=vec4(side*fringe,w,fringe,alpha);
@@ -1074,7 +1106,7 @@ void main(){
   vec2 d=to-from;
   float u=float(gl_VertexID/2),side=float(gl_VertexID%2)*2.-1.;
   vec2 perp=normalize(vec2(-d.y,d.x)+.0001);
-  gl_Position=clip(mix(from,to,u)+side*perp/scale,min(p.z,q.z));
+  gl_Position=clip(mix(from,to,u)+side*perp*thickness/scale,min(p.z,q.z));
   float lit=max(matchTopic(ids.x),matchTopic(ids.y));
   tint=mix(noteColor(ids.x),noteColor(ids.y),u)*ctrl.w*lit;
   flow=vec3((b.w-tip.w)*1.6-u,side,lit);
@@ -1089,7 +1121,7 @@ void main(){
   float flash=exp(-abs(flow.x)*11.);
   float lit=smoothstep(-.05,.10,flow.x);
   vec3 color=mix(tint,tint.bgr*.18+tint*.54+vec3(.005,.009,.014)*flow.z,stars);
-  frag=vec4(color*edge*(lit+flash*mix(2.9,.45,stars)),0.);
+  frag=vec4(color*edge*(lit+flash*mix(2.9,.45,stars))/sqrt(max(1.,thickness)),0.);
 }`;
 const fogVS=`
 layout(location=0) in vec4 info;
@@ -1225,7 +1257,7 @@ function drawingSurface(canvas,style,frame,scene) {
     const pts=Array.from({length:frame.count},(_,i)=>project(i));
     const simplify=!high || frame.count>3500;
     c.lineCap=ink?'round':'butt';
-    c.lineWidth=ink?.84:stars?.65:wow?1.35:1;
+    const fade=1/Math.sqrt(Math.max(1,frame.width));
     c.strokeStyle=line;
     const density=Math.min(1,Math.sqrt(1900/Math.max(1,frame.links)));
     for(let i=0;i<frame.links;i++){
@@ -1235,8 +1267,8 @@ function drawingSurface(canvas,style,frame,scene) {
       const age=frame.t-events[b].linkT;
       const weight=events[a].category===events[b].category?.68:.22;
       const fresh=clamp(1-age/1.26);
-      c.globalAlpha=(opacity*weight*density+.57*fresh*fresh)*(active?1:.08)*(events[b].ring?.48:1)*clamp(age*10);
-      c.lineWidth=ink?.84+1.26*fresh:stars?.65:wow?1.35:1;
+      c.globalAlpha=fade*(opacity*weight*density+.57*fresh*fresh)*(active?1:.08)*(events[b].ring?.48:1)*clamp(age*10);
+      c.lineWidth=frame.width*(ink?.84+1.26*fresh:stars?.65:wow?1.35:1);
       if(!ink)c.strokeStyle=events[b].hex;
       c.beginPath();c.moveTo(p[0],p[1]);
       if(wow){
@@ -1326,11 +1358,13 @@ function makeFlatScene(canvas,graph,quality,output){
   }
   function setGraph(next){
     const indices=new Map(next.groups.map((g,i)=>[g.name,i]));
+    frame.width=linkWidth(next.linkThickness);
     groups=next.groups;
     sample=motionTrack(next,2);
-    spacing=screenSpacing(next.nodes.length);
+    spacing=screenSpacing(next.nodes.length,next.groupSpacing);
+    const nodeScale=markerScale(next);
     nodes=next.nodes.map((n,i)=>({
-      i,r:flatRadius(n)*(n.ring?.94:.84),t:n.t,linkT:n.linkT,approx:n.approx,group:indices.get(n.group),title:n.title,path:n.path
+      i,r:markerRadius(n,nodeScale)*(n.ring?1.13:.847),t:n.t,linkT:n.linkT,approx:n.approx,group:indices.get(n.group),title:n.title,path:n.path
     }));
     edges=next.edges;
     hoverNode=hoverGroup=-1;
@@ -1338,7 +1372,7 @@ function makeFlatScene(canvas,graph,quality,output){
   }
   function project(){
     bounds=sample(frame.t,frame.count);
-    fit=Math.min(rect.w/bounds.width,rect.h/bounds.height,4.5)*.775;
+    fit=Math.min(rect.w/bounds.width,rect.h/bounds.height,4.5)*.815;
     scale=fit/zoom;
     ox=rect.left+rect.w/2+panX-bounds.x*scale;
     oy=rect.top+rect.h/2+panY-bounds.y*scale;
@@ -1380,7 +1414,8 @@ function makeFlatScene(canvas,graph,quality,output){
     const focus=hoverNode>=0 && hoverNode<frame.count?nodes[hoverNode]:null;
     const group=hoverGroup>=0?hoverGroup:selection;
     const filtered=!!focus || group>=0;
-    const density=Math.min(1,Math.sqrt(1000/Math.max(1,frame.links)));
+    const width=frame.width;
+    const density=Math.min(1,Math.sqrt(1000/Math.max(1,frame.links)))/Math.sqrt(Math.max(1,width));
     const neighbors=new Set();
     // Batch quiet links by kind. A single stroke also bounds opacity where
     // many nearly coincident links would otherwise build up a grey patch.
@@ -1392,7 +1427,7 @@ function makeFlatScene(canvas,graph,quality,output){
       const age=frame.t-q.linkT;
       if(!filtered && age<1.10){
         c.strokeStyle=groups[q.group].color;
-        c.lineWidth=1.2;
+        c.lineWidth=1.2*width;
         c.globalAlpha=(.1+.67*(1-age/1.10)**2)*Math.sqrt(density);
         c.beginPath();c.moveTo(p.px,p.py);c.lineTo(q.px,q.py);c.stroke();
       }else{
@@ -1401,13 +1436,13 @@ function makeFlatScene(canvas,graph,quality,output){
       }
     }
     c.strokeStyle=line;
-    c.lineWidth=.68;
+    c.lineWidth=.68*width;
     c.globalAlpha=.135*density*(filtered?.19:1);c.stroke(cross);
-    c.lineWidth=.83;
+    c.lineWidth=.83*width;
     c.globalAlpha=.32*density*(filtered?.19:1);c.stroke(local);
     if(filtered){
       c.strokeStyle=focus?accent:groups[group].color;
-      c.globalAlpha=focus?.94:.54;c.lineWidth=focus?1.65:1.04;c.stroke(lit);
+      c.globalAlpha=focus?.94:.54;c.lineWidth=width*(focus?1.65:1.04);c.stroke(lit);
     }
     for(let i=0;i<frame.count;i++){
       const n=nodes[i],r=n.size,x=n.px,y=n.py;
@@ -1454,6 +1489,7 @@ function makeFlatScene(canvas,graph,quality,output){
     },
     mode:'Canvas 2D',place,paint,pick,setGraph,refreshTheme,
     resize(next){quality=next;resize(next);},
+    setThickness(value){frame.width=linkWidth(value);},
     setColors(next){groups=next;},
     select(i){selection=i;},
     hoverNode(hit){const i=hit?.i??-1;if(i!==hoverNode){hoverNode=i;draw();}},
@@ -1528,6 +1564,7 @@ function physicsModel(notes,edges,groups,makeStyle){
     style.project(notes,hubs,data,frame,screen,view,links);
     for(let i=0;i<count;i++){
       const n=notes[i],k=i*16;
+      data[k+2]*=frame.marker;
       points.x[i]=data[k];points.y[i]=data[k+1];points.r[i]=Math.max(1,data[k+2]);
       data[k+3]=n.light;
       data[k+12]=n.custom?parseInt(n.hex.slice(1),16):-1;
@@ -1565,6 +1602,26 @@ const physicsLine=`
 in vec3 light;
 void main(){frag=vec4(light,1.);}
 `;
+// Unlike native WebGL lines, an instanced strip has a reliable pixel
+// width on every driver. Fade a half-pixel fringe on either side.
+const bandVertex=`
+out float lateral;
+vec4 band(vec4 center,vec2 tangent){
+  float side=float(gl_VertexID%2)*2.-1.;
+  lateral=side*(thickness+.9)*.5;
+  vec2 normal=normalize(vec2(-tangent.y,tangent.x)+vec2(.000001));
+  center.xy+=normal*lateral*vec2(2.,-2.)/(scale*viewport);
+  return center;
+}
+`;
+const bandFragment=`
+in vec3 light;
+in float lateral;
+void main(){
+  float coverage=clamp(.5*(thickness+1.)-abs(lateral),0.,1.);
+  frag=vec4(light*coverage/sqrt(max(1.,thickness)),1.);
+}`;
+
 function physicsResolve(film,bloom='.32'){return `
 in vec2 uv;
 uniform sampler2D sceneTex, nearTex, farTex, hazeTex;
@@ -1624,6 +1681,7 @@ function physicsGPU(gl,canvas,frame,model,name,resources){
     if(u.viewport)gl.uniform2fv(u.viewport,viewport);
     if(u.exposure)gl.uniform1f(u.exposure,exposure);
     if(u.scale)gl.uniform1f(u.scale,scale);
+    if(u.thickness)gl.uniform1f(u.thickness,frame.width);
     if(u.time)gl.uniform1f(u.time,frame.t);
     return u;
   }
@@ -1631,12 +1689,14 @@ function physicsGPU(gl,canvas,frame,model,name,resources){
     if(!n)return;
     const u=use(shader);
     if(configure)configure(u);
-    if(u.steps)gl.uniform1f(u.steps,steps-(mode===gl.LINE_STRIP?1:0));
+    const strip=mode===gl.TRIANGLE_STRIP;
+    if(u.steps)gl.uniform1f(u.steps,steps-(strip||mode===gl.LINE_STRIP?1:0));
     gl.bindVertexArray(edges?lines:empty);
-    gl.drawArraysInstanced(mode,0,steps,n);
+    gl.drawArraysInstanced(mode,0,strip?2*steps:steps,n);
   }
   const program=(v,f=physicsLine)=>pipeline(physicsHead+v,f);
-  const render=model().style.gpu({gl,program,draw,model,frame,bind,textures});
+  const ribbon=v=>program(bandVertex+v,bandFragment);
+  const render=model().style.gpu({gl,program,ribbon,draw,model,frame,bind,textures});
   function outputTo(t){
     gl.bindFramebuffer(gl.FRAMEBUFFER,t?.fb??null);
     gl.viewport(0,0,t?.w??canvas.width,t?.h??canvas.height);
@@ -1678,7 +1738,7 @@ function normalModes(notes,hubs){
     for(const [j,g] of hubs.entries()){
       // A central group can carry a longer fold across the open space.
       const central=Math.exp(-(g.x*g.x+g.y*g.y)/28500);
-      g.width=(1+.64*central)*size*clamp(sqrt(g.size/largest),.28,1);
+      g.width=frame.foldScale*(1+.64*central)*size*clamp(sqrt(g.size/largest),.28,1);
       g.angle=j*2.39+.65+view.r[2]+.16*sin(frame.t*.24+j);
       g.seed=j*1.72;
     }
@@ -1725,11 +1785,11 @@ function normalModes(notes,hubs){
       data[k]+=dx;data[k+1]+=dy;data[k+4]+=dx;data[k+5]+=dy;
     }
   }
-  function gpu({gl,program,draw,frame}){
-    const strings=program(modesLoop),curves=program(modesLink),dots=program(modesPoint,modesGlow);
+  function gpu({gl,program,ribbon,draw,frame}){
+    const strings=program(modesLoop),curves=ribbon(modesLink),dots=program(modesPoint,modesGlow);
     return high=>{
       draw(strings,gl.LINE_STRIP,frame.count,high?145:49);
-      draw(curves,gl.LINE_STRIP,frame.links,high?37:11,true);
+      draw(curves,gl.TRIANGLE_STRIP,frame.links,high?37:11,true);
       draw(dots,gl.POINTS,frame.count);
     };
   }
@@ -1762,14 +1822,15 @@ void main(){
   int a=int(edge.x),b=int(edge.y);
   vec4 p=record(a,0),q=record(b,0),s=record(a,1),t=record(b,1);
   float age=time-edge.z,grow=smoothstep(0.,.48,age);
-  float u=grow*float(gl_VertexID)/steps;
+  float u=grow*float(gl_VertexID/2)/steps;
   float span=(q.x-p.x)*(.18+.07*edge.w);
   vec2 c=mix(s.xy,p.xy,.23)+s.zw*span,d=mix(t.xy,q.xy,.23)-t.zw*span;
   float pulse=exp(-sq((u-grow)*12.)-age*3.)*3.5;
   float h=hash1(uint(gl_InstanceID)+11u);
   light=mix(vec3(.09,.89,.755),vec3(.89,.988,.956),h)*
     ((.053-.014*edge.w)*(.24+2.*h*h)+pulse)*grow*max(p.w,q.w)*exposure*scale;
-  gl_Position=position(bezier(p.xy,c,d,q.xy,u));
+  vec2 tangent=mix(mix(c-p.xy,d-c,u),mix(d-c,q.xy-d,u),u);
+  gl_Position=band(position(bezier(p.xy,c,d,q.xy,u)),tangent);
 }`;
 const modesPoint=`
 out vec3 light;
@@ -1848,7 +1909,7 @@ function potentialWells(notes,hubs){
     for(const g of hubs){
       if(g.ring || !g.mass || g.size<3)continue;
       const center=exp(-(g.x*g.x+g.y*g.y)/26500);
-      const wide=(.85+.45*center)*clamp(sqrt(g.size/100),.17,1);
+      const wide=frame.foldScale*(.85+.45*center)*clamp(sqrt(g.size/100),.17,1);
       const m=min(1.13,(g.mass*density/223)**.66)*(.71+1.19*center);
       deposit(g.u,g.v,320*wide,53*m);
       deposit(g.u,g.v,201*wide,84*m);
@@ -1862,8 +1923,8 @@ function potentialWells(notes,hubs){
       data[k+1]=horizon+(z*tilt+depth(u,v))*f;
     }
   }
-  function gpu({gl,program,draw,model,frame,bind,textures}){
-    const grid=program(wellSurface+wellGrid),links=program(wellSurface+wellLink);
+  function gpu({gl,program,ribbon,draw,model,frame,bind,textures}){
+    const grid=program(wellSurface+wellGrid),links=ribbon(wellSurface+wellLink);
     const dots=program(wellPoint,wellGlow);
     const map=gl.createTexture();textures.push(map);
     gl.bindTexture(gl.TEXTURE_2D,map);
@@ -1881,7 +1942,7 @@ function potentialWells(notes,hubs){
       gl.activeTexture(gl.TEXTURE1);gl.bindTexture(gl.TEXTURE_2D,map);
       gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,width,height,gl.RED,gl.FLOAT,s.field);
       draw(grid,gl.LINE_STRIP,high?502:334,high?441:185,false,setup);
-      draw(links,gl.LINE_STRIP,frame.links,high?49:13,true,setup);
+      draw(links,gl.TRIANGLE_STRIP,frame.links,high?49:13,true,setup);
       draw(dots,gl.POINTS,frame.count);
     };
   }
@@ -1921,14 +1982,19 @@ void main(){
   int a=int(edge.x),b=int(edge.y);
   vec2 p=record(a,1).xy,q=record(b,1).xy;
   float age=time-edge.z,grow=smoothstep(0.,.48,age);
-  float u=grow*float(gl_VertexID)/steps;
+  float u=grow*float(gl_VertexID/2)/steps;
   vec2 v=mix(p,q,u);
   float f=hash1(uint(gl_InstanceID)+123u);
-  float lift=4.*u*(1.-u)*min(115.,length(q-p)*.122)*(.18+.82*f);
+  float arch=4.*min(115.,length(q-p)*.122)*(.18+.82*f);
+  float lift=u*(1.-u)*arch;
   float pulse=exp(-sq((u-grow)*15.)-age*3.)*16.;
   float energy=mix(.146,.036,edge.w)*(.23+1.6*f*f)*grow;
   light=vec3(1.,.24,.042)*energy*(1.+pulse)*max(record(a,0).w,record(b,0).w)*exposure*scale;
-  gl_Position=surfaceAt(v,depthAt(v)-lift);
+  vec4 center=surfaceAt(v,depthAt(v)-lift);
+  float next=u+.002;
+  vec2 w=mix(p,q,next);
+  vec4 ahead=surfaceAt(w,depthAt(w)-next*(1.-next)*arch);
+  gl_Position=band(center,(ahead.xy-center.xy)*viewport*vec2(1.,-1.));
 }`;
 const wellPoint=`
 out vec3 light;
@@ -1988,11 +2054,11 @@ function cosmicWeb(){
       n.gain=.63*power*n.grow*(n.ring?.7:1)*hub*(1+n.hit+3*n.hot)*sqrt(density);
     }
   }
-  function gpu({gl,program,draw,frame}){
-    const spine=program(webCurve),dust=program('#define PARTICLES\n'+webCurve);
+  function gpu({gl,program,ribbon,draw,frame}){
+    const spine=ribbon(webCurve),dust=program('#define PARTICLES\n'+webCurve);
     const cores=program(webPoint,webGlow),cloud=program(webDust);
     return high=>{
-      draw(spine,gl.LINE_STRIP,frame.links,high?49:13,true);
+      draw(spine,gl.TRIANGLE_STRIP,frame.links,high?49:13,true);
       draw(dust,gl.POINTS,frame.links,high?112:6,true);
       draw(cloud,gl.POINTS,frame.count,high?80:8);
       draw(cores,gl.POINTS,frame.count);
@@ -2010,9 +2076,10 @@ void main(){
   uint id=uint(gl_InstanceID),key=id*523u+uint(gl_VertexID);
   float h=hash1(id+112u),j=hash1(id+24u);
   float age=time-edge.z,grow=smoothstep(0.,.56,age);
-  float u=float(gl_VertexID)/steps;
 #ifdef PARTICLES
-  u+=hash1(key)/steps;
+  float u=(float(gl_VertexID)+hash1(key))/steps;
+#else
+  float u=float(gl_VertexID/2)/steps;
 #endif
   u*=grow;
   float v=4.*u*(1.-u);
@@ -2040,15 +2107,19 @@ void main(){
   float w=(.36+v*(2.+10.*j))*(1.9-.9*grow);
   vec2 scatter=vec2(hash1(key+211u),hash1(key+423u))*2.-1.;
   float band=hash1(key+72u);
-  pos+=scatter*w*(band<.49?.95:band<.80?3.9:10.);
+  pos+=scatter*w*sqrt(thickness)*(band<.49?.95:band<.80?3.9:10.);
   float strength=hash1(key+600u);
   gl_PointSize=1.;
   gain*=scale*scale*(.41+sq(sq(strength))*5.2);
 #else
   gain*=.86*scale;
+  vec2 tangent=mix(mix(c+bend-p.xy,d-c-.2*bend,u),mix(d-c-.2*bend,q.xy-d-.8*bend,u),u);
+  gl_Position=band(position(pos),tangent);
 #endif
   light=vec3(gain*exposure*max(p.w,q.w));
+#ifdef PARTICLES
   gl_Position=position(pos);
+#endif
 }`;
 const webPoint=`
 out vec3 light;
@@ -2105,7 +2176,7 @@ function makeScene(canvas, graph, quality, style, force2D=false, exportSize=null
   const physics=physicsStyles[style];
   let model;
   let panX=0,panY=0;
-  let edges,events,poses,colors,sample,spacing,bounds,energy;
+  let edges,events,poses,colors,sample,spacing,bounds,energy,nodeScale;
   const H=1080, focal=1530, TAU=2*Math.PI;
   let W,ox,oy,pad,selection=-1,angles=null,zoom=1,view,frozen;
   const {sin,cos,sqrt,max,min,pow}=Math;
@@ -2137,6 +2208,10 @@ function makeScene(canvas, graph, quality, style, force2D=false, exportSize=null
   function setGraph(next){
     const indices=new Map(next.groups.map((g,i)=>[g.name,i]));
     edges=next.edges;
+    frame.width=linkWidth(next.linkThickness);
+    nodeScale=markerScale(next);
+    frame.marker=.79*(next.nodeSize??1);
+    frame.foldScale=.94/Math.pow(next.groupSpacing??1,.21);
     state=914136;
     events=next.nodes.map(n=>({
       ...n,pos:n.p.slice(0,3),category:indices.get(n.group),phase:rand()*TAU,
@@ -2145,7 +2220,7 @@ function makeScene(canvas, graph, quality, style, force2D=false, exportSize=null
     poses=new Float32Array(512*Math.ceil(events.length/128));
     colors=new Float32Array(poses.length);
     sample=motionTrack(next,3,style);
-    spacing=screenSpacing(events.length);
+    spacing=screenSpacing(events.length,next.groupSpacing);
     energy=new Float32Array(events.length);
     if(physics)model=physicsModel(events,edges,next.groups,physics);
     bufferSeed=state;
@@ -2191,7 +2266,7 @@ function makeScene(canvas, graph, quality, style, force2D=false, exportSize=null
     if(frozen)return frozen.view;
     const r=basis(planar?[0,0,0]:angles||flight(t));
     if(angles)return {r,eye:angles.eye,focus:angles.eye[2]};
-    const fit=min((W-pad)*.76/bounds.width,H*.67/bounds.height);
+    const fit=min((W-pad)*(physics?.76:.80)/bounds.width,H*(physics?.67:.715)/bounds.height);
     const eye=[.004*bounds.x,.004*bounds.y,.004*focal/fit];
     if(planar)return {r,eye,fit:fit/.004/zoom};
     eye[2]+=.004*(bounds.depth*.55+.025*bounds.height);
@@ -2206,10 +2281,10 @@ function makeScene(canvas, graph, quality, style, force2D=false, exportSize=null
       const f=planar?view.fit:focal/max(.055,depth);
       const dx=f*(p[0]-view.eye[0]),dy=f*(p[1]-view.eye[1]);
       const z=frozen?.zoom??zoom;
-      const lens=rimScale(dx*z,dy*z,(W-pad)*.48,H*.376);
+      const lens=rimScale(dx*z,dy*z,(W-pad)*.48,H*.395);
       x[i]=ox+panX+dx*lens;
       y[i]=oy+panY-dy*lens;
-      const size=flatRadius(n)*.004*f*(stars?.79:planar?.82:quiet?.82:.87);
+      const size=markerRadius(n,nodeScale)*.004*f*(stars?.819:planar?.79:quiet?.817:.835);
       r[i]=depth<=.055 && !planar?0:min(13,size)*(.55+.45*clamp(poses[j+3]*4))*(1+.27*clamp(energy[i],-.6,1.3));
     }
     spacing.separate(frame.count);
@@ -2468,7 +2543,7 @@ function makeScene(canvas, graph, quality, style, force2D=false, exportSize=null
     function use(shader,v){
       gl.useProgram(shader.prog);uniforms=shader.map;
       const u=uniforms;
-      const values={time:frame.t,late:frame.late,focus:v.focus,activeWave:frame.activity,
+      const values={thickness:frame.width,time:frame.t,late:frame.late,focus:v.focus,activeWave:frame.activity,
         beat:frame.wave,highMode:+high,stars:+stars,store:quiet?1:store,scale:h/H};
       for(const name in values)if(u[name])gl.uniform1f(u[name],values[name]);
       if(u.screen)gl.uniform2f(u.screen,W,H);
@@ -2639,6 +2714,7 @@ function makeScene(canvas, graph, quality, style, force2D=false, exportSize=null
     lost(){return gl?.isContextLost();},
     reset(){angles=null;zoom=1;panX=panY=0;},
     refreshTheme(){if(planar){previousSize=null;resize(quality);}},
+    setThickness(value){frame.width=linkWidth(value);},
     select(i){selection=i;},
     screenPoint(i){return project(i)?.map(x=>x*canvas.clientHeight/H);}
   };
@@ -2683,7 +2759,16 @@ function label(el,name) {
 function formatTime(seconds) {
   return Math.floor(seconds/60)+':'+String(Math.floor(seconds%60)).padStart(2,'0');
 }
-function createPlayer(root, graph, settings, openNote, previous={}, changeStyle, openExport) {
+function scaleNames(tr){
+  return {
+    groupSpacing:tr('Group spacing','Відстань між групами'),
+    nodeSize:tr('Node size','Розмір вузлів'),
+    linkThickness:tr('Link thickness','Товщина зв’язків')
+  };
+}
+const multiple=value=>value.toFixed(1)+'×';
+
+function createPlayer(root, graph, settings, openNote, previous={}, changeStyle, openExport, changeScale) {
   const doc=root.ownerDocument, win=doc.defaultView, tr=translator(settings);
   const {duration,style}=settings;
   const planar=planarStyle(style);
@@ -2757,6 +2842,48 @@ function createPlayer(root, graph, settings, openNote, previous={}, changeStyle,
     select.value=fallback?'low':choice;
   }
   updateQualityMenu();
+  const tune=button(tools,'tune',tr('Graph appearance','Вигляд графа'),'sliders-horizontal');
+  const panel=element(tools,'div','adjustments');
+  const controlsByKey=new Map();
+  for(const [key,name] of Object.entries(scaleNames(tr))){
+    const row=element(panel,'label','adjustment');
+    element(row,'span',null,name);
+    const out=element(row,'output');
+    const input=element(row,'input',key);
+    input.type='range';input.min='.5';input.max='2';input.step='.1';
+    label(input,name);
+    const update=value=>{
+      input.value=String(value);out.textContent=multiple(value);
+      input.setAttribute('aria-valuetext',out.textContent);
+    };
+    update(settings[key]);
+    controlsByKey.set(key,update);
+    input.oninput=()=>changeScale(key,+input.value);
+  }
+  const defaults=button(panel,'reset-scales',tr('Reset to defaults','Відновити типові значення'));
+  defaults.textContent=defaults.title;
+  defaults.onclick=()=>{for(const key of controlsByKey.keys())changeScale(key,1);};
+  function showPanel(open){
+    panel.hidden=!open;
+    tune.setAttribute('aria-expanded',String(open));
+  }
+  showPanel(false);
+  tune.onclick=()=>showPanel(panel.hidden);
+  function closePanel(e){
+    if(!panel.hidden && !panel.contains(e.target) && !tune.contains(e.target))showPanel(false);
+  }
+  tools.onkeydown=e=>{
+    if(e.key==='Escape' && !panel.hidden){showPanel(false);tune.focus();e.stopPropagation();}
+  };
+  doc.addEventListener('pointerdown',closePanel,true);
+  function adjust(key,value){
+    controlsByKey.get(key)(value);
+    if(key==='linkThickness'){
+      graph={...graph,linkThickness:value};
+      scene.setThickness(value);
+      draw();
+    }
+  }
   const exportLabel=tr('Export video','Експорт відео');
   const exportButton=button(tools,'export',exportLabel,'download');
   element(exportButton,'span',null,exportLabel);
@@ -2968,6 +3095,7 @@ function createPlayer(root, graph, settings, openNote, previous={}, changeStyle,
     canvas.removeEventListener('webglcontextlost',contextLost);
     canvas.removeEventListener('webglcontextrestored',contextRestored);
     themeObserver?.disconnect();
+    doc.removeEventListener('pointerdown',closePanel,true);
     scene.dispose();
     delete root.dataset.style;
     empty(root);
@@ -3017,7 +3145,7 @@ function createPlayer(root, graph, settings, openNote, previous={}, changeStyle,
   const themeObserver=planar?new win.MutationObserver(refreshTheme):null;
   themeObserver?.observe(doc.body,{attributes:true,attributeFilter:['class','style']});
   themeObserver?.observe(doc.documentElement,{attributes:true,attributeFilter:['class','style']});
-  const player={scene,style,close,seek,pause:()=>play(false),setGraph,recolor,setVisible,resize,refreshTheme,get graph(){return graph;},
+  const player={scene,style,adjust,close,seek,pause:()=>play(false),setGraph,recolor,setVisible,resize,refreshTheme,get graph(){return graph;},
     state:()=>({time,playing,choice,visible,highlighted:graph.groups[selected]?.name})};
   function contextLost(e){
     e.preventDefault();
@@ -3680,6 +3808,7 @@ class TimelapseView extends ItemView {
     const ui=[settings.style,settings.language,settings.groupBy,settings.quality,settings.duration].join('/');
     if(this.player && this.ui===ui){
       this.player.setGraph(graph);
+      if(this.exportPending)this.openExport();
       return;
     }
     this.ui=ui;
@@ -3690,9 +3819,9 @@ class TimelapseView extends ItemView {
     this.player=createPlayer(this.root,graph,settings,path=>{
       const file=this.app.vault.getAbstractFileByPath(path);
       if(file instanceof TFile)void this.app.workspace.getLeaf('tab').openFile(file);
-    },state,value=>this.plugin.configure('style',value),()=>this.openExport());
+    },state,value=>this.plugin.configure('style',value),()=>this.openExport(),(key,value)=>this.plugin.configure(key,value));
     this.player.setVisible(this.visible);
-    if(this.exportPending){this.exportPending=false;this.openExport();}
+    if(this.exportPending)this.openExport();
   }
   openExport(){
     if(!this.player){
@@ -3702,6 +3831,11 @@ class TimelapseView extends ItemView {
       return;
     }
     if(this.exportDialog)return;
+    // Export captures a layout snapshot. Wait for a just-edited slider
+    // even if the debounce timer has not started the worker yet.
+    const {graph}=this.player,{settings}=this.plugin;
+    this.exportPending=graph.nodeSize!==settings.nodeSize || graph.groupSpacing!==settings.groupSpacing;
+    if(this.exportPending)return;
     this.player.pause();
     this.exportDialog=new ExportModal(this);
     this.exportDialog.open();
@@ -3730,6 +3864,23 @@ class TimelapseSettings extends PluginSettingTab {
     dropdownRow('language',tr('Language','Мова'),{auto:tr('Auto','Авто'),en:'English',uk:'Українська'});
     dropdownRow('style',tr('Style','Стиль'),styleNames(tr));
     dropdownRow('quality',tr('Quality','Якість'),{auto:tr('Auto','Авто'),low:tr('Low','Низька'),high:tr('High','Висока')});
+    for(const [key,name] of Object.entries(scaleNames(tr))){
+      const setting=row(name);
+      setting.addSlider(slider=>{
+        slider.setLimits(.5,2,.1).setValue(s[key]);
+        const out=element(setting.controlEl,'output','multiple');
+        const update=value=>{
+          out.textContent=multiple(value);
+          slider.sliderEl.setAttribute('aria-valuetext',out.textContent);
+        };
+        label(slider.sliderEl,name);
+        update(s[key]);
+        slider.onChange(value=>{update(value);p.configure(key,value);});
+        setting.addExtraButton(b=>b.setIcon('rotate-ccw').setTooltip(tr('Reset','Скинути')).onClick(()=>{
+          slider.setValue(1);update(1);p.configure(key,1);
+        }));
+      });
+    }
     row(tr('Animation length in seconds','Тривалість анімації в секундах')).addText(t=>{
       t.inputEl.type='number'; t.inputEl.min='1';t.inputEl.max='3600';
       t.setValue(String(s.duration));
@@ -3791,6 +3942,7 @@ class BrainTimelapse extends Plugin {
     }));
     const data=await this.loadData() || {};
     this.settings={...DEFAULTS,...data.settings};
+    for(const key of Object.keys(graphScales(DEFAULTS)))this.settings[key]=scaleValue(this.settings[key]);
     for(const key of ['keys','excluded'])if(typeof this.settings[key]!=='string')this.settings[key]=DEFAULTS[key];
     if(!Number.isInteger(this.settings.duration)||this.settings.duration<1||this.settings.duration>3600)this.settings.duration=60;
     if(!this.settings.colors || typeof this.settings.colors!=='object')this.settings.colors={};
@@ -3818,7 +3970,8 @@ class BrainTimelapse extends Plugin {
     this.register(()=>{
       this.closed=true;
       this.stopWork();
-      if(this.colorTimer){
+      if(this.scaleTimer || this.colorTimer){
+        clearTimeout(this.scaleTimer);
         clearTimeout(this.colorTimer);
         this.colorTimer=null;
         this.persist();
@@ -3869,6 +4022,23 @@ class BrainTimelapse extends Plugin {
     return leaf;
   }
   configure(key,value){
+    if(Object.hasOwn(graphScales(DEFAULTS),key)){
+      value=scaleValue(value);
+      if(this.settings[key]===value)return;
+      this.settings={...this.settings,[key]:value};
+      const views=this.views();
+      for(const v of views)v.player?.adjust(key,value);
+      clearTimeout(this.scaleTimer);
+      this.scaleTimer=setTimeout(()=>{this.scaleTimer=null;this.persist();},180);
+      if(key==='linkThickness')return;
+      // Preserve the note index across a burst, including a superseded worker.
+      // A vault event drops this snapshot via refresh() before the next build.
+      const current=views.find(v=>v.player && v.seen===this.revision);
+      this.layoutVersion++;
+      this.motion={};this.positions={};this.flatPositions={};
+      this.refresh(false,this.pendingGraph??current?.player.graph);
+      return;
+    }
     const before=this.tr;
     this.settings={...this.settings,[key]:value};
     if(key==='style'){
@@ -3876,7 +4046,7 @@ class BrainTimelapse extends Plugin {
       const current=this.views().find(v=>v.visible && v.player && v.seen===this.revision);
       // Reuse the indexed graph when it is current. A hidden tab may still
       // hold coordinates from the other layout, so let it catch up on show.
-      if(!current || this.job || this.timer){this.refresh();return;}
+      if(!current || this.job || this.timer){this.refresh(false,this.pendingGraph);return;}
       this.revision++;
       void this.rebuild(current.player.graph);
       return;
@@ -3925,7 +4095,8 @@ class BrainTimelapse extends Plugin {
     this.job=null;
     for(const view of this.views())view.progress?.(null);
   }
-  refresh(full=false){
+  refresh(full=false,indexed){
+    this.pendingGraph=indexed;
     this.stopWork();
     this.full ||= full;
     this.revision++;
@@ -3938,7 +4109,7 @@ class BrainTimelapse extends Plugin {
     if(this.job || this.timer || visible.every(v=>v.seen===this.revision))return;
     this.timer=setTimeout(()=>{
       this.timer=null;
-      void this.rebuild();
+      void this.rebuild(this.pendingGraph);
     },this.full?0:280);
   }
   metadataReady(){
@@ -3966,6 +4137,7 @@ class BrainTimelapse extends Plugin {
       const graph=indexed?{...indexed,nodes:indexed.nodes.map(n=>({...n}))}:
         await readGraph(this.app,this.settings,this.memo,()=>signal.aborted);
       if(!graph || signal.aborted)return;
+      Object.assign(graph,graphScales(this.settings));
       const hash=graphHash(graph,this.settings);
       const views=this.views().filter(v=>v.visible);
       if(!views.length)return;
@@ -3982,11 +4154,12 @@ class BrainTimelapse extends Plugin {
       });
       if(!result || signal.aborted)return;
       this.full=false;
+      graph.linkThickness=this.settings.linkThickness;
       graph.frames=result.frames;
       const last=graph.frames.at(-1)?.xyz,positions={};
       for(const [i,n] of graph.nodes.entries()){
         const j=i*(flat?2:3);
-        n.p=positions[n.path]=flat?[last[j],last[j+1],flatRadius(n),+n.ring,n.group]:
+        n.p=positions[n.path]=flat?[last[j],last[j+1],flatRadius(n,graph.nodeSize),+n.ring,n.group]:
           [last[j]*.004,last[j+1]*.004,last[j+2]*.004,+n.ring,n.group];
       }
       if(result.cache!==this.motion[mode]){
@@ -4015,6 +4188,7 @@ class BrainTimelapse extends Plugin {
       }
     } finally {
       if(this.job===job){
+        this.pendingGraph=null;
         this.job=null;
         for(const view of this.views())view.progress?.(null);
       }

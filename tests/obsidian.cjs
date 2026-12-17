@@ -11,6 +11,34 @@ function mockObsidian() {
     async loadData(){return this.saved;}
     async saveData(data){this.writes++;this.saved=structuredClone(data);}
   }
+  // Only the slider controls are interactive in the settings fixture.
+  class Setting {
+    constructor(el){
+      this.settingEl=el.appendChild(document.createElement('div'));
+      this.controlEl=this.settingEl.appendChild(document.createElement('div'));
+    }
+    setName(name){this.settingEl.dataset.name=name;return this;}
+    setDesc(){return this;}
+    setHeading(){return this;}
+    addDropdown(){return this;}
+    addText(){return this;}
+    addColorPicker(){return this;}
+    addExtraButton(fn){
+      const b=this.controlEl.appendChild(document.createElement('button'));
+      fn({setIcon(){return this;},setTooltip(t){b.title=t;return this;},onClick(f){b.onclick=f;}});
+      return this;
+    }
+    addSlider(fn){
+      const input=this.controlEl.appendChild(document.createElement('input'));
+      input.type='range';
+      fn({sliderEl:input,
+        setLimits(min,max,step){Object.assign(input,{min,max,step});return this;},
+        setValue(v){input.value=v;return this;},
+        onChange(f){input.oninput=()=>f(+input.value);}
+      });
+      return this;
+    }
+  }
   class Modal {
     constructor(app){
       this.app=app;
@@ -35,6 +63,7 @@ function mockObsidian() {
   function setIcon(b,name){
     const paths={download:'M12 3v12m-5-5 5 5 5-5 M4 15v5h16v-5',play:'M6 4 L20 12 L6 20 Z',pause:'M6 4h4v16H6z M14 4h4v16h-4z',
       orbit:'M12 2 A10 10 0 1 1 2 12 A10 10 0 0 1 12 2 M15 12 A3 3 0 1 1 9 12 A3 3 0 1 1 15 12 M20 4 L4 20',
+      'sliders-horizontal':'M3 6H8M12 6H21M3 12H14M18 12H21M3 18H6M10 18H21M8 4H12V8H8ZM14 10H18V14H14ZM6 16H10V20H6Z',
       'chevron-down':'M6 9L12 15L18 9'};
     const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
     svg.setAttribute('viewBox','0 0 24 24');
@@ -45,7 +74,7 @@ function mockObsidian() {
     if(name!=='play'&&name!=='pause')path.setAttribute('fill','none');
     svg.append(path); b.replaceChildren(svg);
   }
-  return {Plugin,Modal,ItemView,TFile,setIcon,PluginSettingTab:class {},getAllTags:m=>m.tags||[],
+  return {Plugin,Modal,ItemView,TFile,Setting,setIcon,PluginSettingTab:class {},getAllTags:m=>m.tags||[],
     normalizePath:s=>s.replaceAll('\\','/').replace(/^\/+|\/+$/g,'')};
 }
 module.exports=mockObsidian;

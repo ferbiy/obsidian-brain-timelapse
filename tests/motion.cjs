@@ -18,7 +18,7 @@ function stress(size){
   return {nodes,edges};
 }
 function compute(graph,flat,prefix=[]){
-  const plan=lib.motionPlan(graph.nodes,graph.edges,flat);
+  const plan=lib.motionPlan(graph.nodes,graph.edges,flat,graph);
   const it=lib.motionSteps({...graph,flat,prefix,plan});
   let s;
   do{s=it.next();}while(!s.done);
@@ -28,7 +28,10 @@ function compute(graph,flat,prefix=[]){
   const files=fixture.files.map(f=>new api.TFile(f.path,f.body,f.meta));
   const graph=await lib.readGraph({vault:{getMarkdownFiles:()=>files,cachedRead:async f=>f.body},
     metadataCache:{getFileCache:f=>f.meta,resolvedLinks:fixture.resolvedLinks}},lib.DEFAULTS);
-  for(const data of [graph,stress(2000),stress(10000)]){
+  const levels=[.5,1,2];
+  const gaps=[[],[]];
+  for(const data of [...levels.map(groupSpacing=>({...graph,groupSpacing})),stress(2000),stress(10000)]){
+    if(data.groupSpacing)console.log('Group spacing',data.groupSpacing);
     for(const flat of [false,true]){
       const start=performance.now();
       const {cache,plan}=compute(data,flat);
@@ -43,9 +46,10 @@ function compute(graph,flat,prefix=[]){
         if(f.links)assert.ok(data.nodes[data.edges[f.links-1][1]].linkT<=f.t);
         if(data.edges[f.links])assert.ok(data.nodes[data.edges[f.links][1]].linkT>f.t);
       }
-      if(data===graph){
+      if(data.groupSpacing){
+        const graph=data;
         const changed={...graph,edges:graph.edges.slice(0,-1)};
-        const next=lib.motionPlan(graph.nodes,changed.edges,flat);
+        const next=lib.motionPlan(graph.nodes,changed.edges,flat,changed);
         const first=next.findIndex((f,i)=>f.key!==plan[i].key);
         assert.ok(first>plan.length*.8);
         const incremental=compute(changed,flat,cache.frames.slice(0,first));
@@ -53,7 +57,7 @@ function compute(graph,flat,prefix=[]){
         console.log('Late link edit reused',first,'of',plan.length);
         const frames=plan.map((key,i)=>({...key,xyz:lib.unpackFrame(cache.frames[i])}));
         const sample=lib.motionTrack({...graph,frames},flat?2:3);
-        measure({...graph,frames},sample);
+        gaps[+flat].push(measure({...graph,frames},sample));
         compareSprings(graph,flat,plan,frames,cache);
         let max=0,when=0,afterIntro=0;
         const old=new Float32Array(data.nodes.length*3);
@@ -74,6 +78,13 @@ function compute(graph,flat,prefix=[]){
         assert.ok(max<20 && afterIntro<20);
       }
     }
+  }
+  for(const [i,[low,mid,high]] of gaps.entries()){
+    // Same core-gap metric on the 0.4.0 layout before the spacing adjustment.
+    const previous=[28.8213,36.3634][i];
+    assert.ok(mid/previous>1.3 && mid/previous<1.4);
+    console.log('Median group gaps',low,mid,high);
+    assert.ok(low<mid && mid<high);
   }
 })().catch(err=>{console.error(err);process.exitCode=1;});
 
@@ -116,6 +127,11 @@ function measure({nodes,edges,groups},sample){
   assert.ok(stats.contraction>=.30 && stats.travel>=.15 && stats.drift>=.10);
   assert.ok(stats.aspect>1.1 && stats.aspect<2.8 && stats.fill<.90 && stats.fill>.40);
   assert.ok(stats.alignment<.65 && stats.axes<.4);
+  // Typical core boundary is the median planar radius, excluding the ring.
+  const radius=clouds.map((ix,k)=>median(ix.map(i=>Math.hypot(
+    final[3*i]-centroids[k][0],final[3*i+1]-centroids[k][1]))));
+  return median(centroids.map(([x,y],i)=>Math.min(...centroids.map(([a,b],j)=>
+    i===j?Infinity:Math.hypot(x-a,y-b)-radius[i]-radius[j]))));
 }
 
 // Measure the convex hull of group centres without the enclosing sparse

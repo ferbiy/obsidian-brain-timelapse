@@ -1,7 +1,7 @@
 const head=`#version 300 es
 precision highp float;
 precision highp int;
-uniform float time,late,activeWave,beat,focus,scale,store,highMode;
+uniform float thickness,time,late,activeWave,beat,focus,scale,store,highMode;
 uniform vec2 res, origin, screen;
 uniform mat3 rotateView;
 uniform vec3 eye;
@@ -187,6 +187,7 @@ void main(){
  float coc=blur(v.z);
  float w=ids.w*clamp(3.9/max(v.z,.2),.55,3.8);
  if(dendrite)w*=.14+.86*h*h;
+ else w*=thickness;
  float stretch=1.+(dendrite?0.:1.8*flash*exp(-sq((u-head)*7.)));
  float fringe=max(.85/scale,w*stretch+.65/scale+min(3.,.52*coc));
  gl_Position=clip(project(v)+perp*side*fringe,v.z);
@@ -194,6 +195,7 @@ void main(){
  float alpha=ctrl.w*max(matchTopic(ids.x),matchTopic(ids.y));
  if(dendrite)alpha*=pow(h,.68)*(1.-.33*late);
  else alpha+=.25*flash*max(matchTopic(ids.x),matchTopic(ids.y));
+ if(!dendrite)alpha/=sqrt(max(1.,thickness));
  if(ring>.5)alpha*=mix(1.,.51,late);
  pulse=vec4(u,head,wave,relay);
  shape=vec4(side*fringe,w,fringe,alpha);
@@ -450,7 +452,7 @@ void main(){
   vec2 d=to-from;
   float u=float(gl_VertexID/2),side=float(gl_VertexID%2)*2.-1.;
   vec2 perp=normalize(vec2(-d.y,d.x)+.0001);
-  gl_Position=clip(mix(from,to,u)+side*perp/scale,min(p.z,q.z));
+  gl_Position=clip(mix(from,to,u)+side*perp*thickness/scale,min(p.z,q.z));
   float lit=max(matchTopic(ids.x),matchTopic(ids.y));
   tint=mix(noteColor(ids.x),noteColor(ids.y),u)*ctrl.w*lit;
   flow=vec3((b.w-tip.w)*1.6-u,side,lit);
@@ -465,7 +467,7 @@ void main(){
   float flash=exp(-abs(flow.x)*11.);
   float lit=smoothstep(-.05,.10,flow.x);
   vec3 color=mix(tint,tint.bgr*.18+tint*.54+vec3(.005,.009,.014)*flow.z,stars);
-  frag=vec4(color*edge*(lit+flash*mix(2.9,.45,stars)),0.);
+  frag=vec4(color*edge*(lit+flash*mix(2.9,.45,stars))/sqrt(max(1.,thickness)),0.);
 }`;
 const fogVS=`
 layout(location=0) in vec4 info;

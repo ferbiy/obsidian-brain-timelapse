@@ -2,6 +2,12 @@ const assert=require('node:assert/strict');
 const {chromium}=require(process.env.PLAYWRIGHT_PATH||'playwright');
 const run=require('./browser.cjs');
 const crypto=require('node:crypto');
+const levels=process.env.SPACING?[Number(process.env.SPACING)]:[.5,1,2];
+async function spacing(page,value){
+  await page.evaluate(v=>plugin.configure('groupSpacing',v),value);
+  await page.waitForFunction(v=>view.player.graph.groupSpacing===v && !plugin.job && !plugin.timer,value);
+  console.log('Group spacing',value);
+}
 
 async function measure(page,seek){
   assert.ok(await page.evaluate(()=>window.progressEvents>0));
@@ -112,6 +118,13 @@ async function large(page){
 }
 (async()=>{
   const browser=await chromium.launch({args:['--use-angle=swiftshader','--enable-unsafe-swiftshader']});
-  try {await run(browser,'test-vault',1500,false,measure);await run(browser,null,10000,false,large);}
+  try {
+    if(!process.argv.includes('--large'))await run(browser,'test-vault',1500,false,async(page,seek)=>{
+      for(const value of levels){await spacing(page,value);await measure(page,seek);}
+    });
+    if(!process.argv.includes('--small'))await run(browser,null,10000,false,async page=>{
+      for(const value of levels){await spacing(page,value);await large(page);}
+    });
+  }
   finally {await browser.close();}
 })().catch(err=>{console.error(err);process.exitCode=1;});

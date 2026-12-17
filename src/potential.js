@@ -55,7 +55,7 @@ function potentialWells(notes,hubs){
     for(const g of hubs){
       if(g.ring || !g.mass || g.size<3)continue;
       const center=exp(-(g.x*g.x+g.y*g.y)/26500);
-      const wide=(.85+.45*center)*clamp(sqrt(g.size/100),.17,1);
+      const wide=frame.foldScale*(.85+.45*center)*clamp(sqrt(g.size/100),.17,1);
       const m=min(1.13,(g.mass*density/223)**.66)*(.71+1.19*center);
       deposit(g.u,g.v,320*wide,53*m);
       deposit(g.u,g.v,201*wide,84*m);
@@ -69,8 +69,8 @@ function potentialWells(notes,hubs){
       data[k+1]=horizon+(z*tilt+depth(u,v))*f;
     }
   }
-  function gpu({gl,program,draw,model,frame,bind,textures}){
-    const grid=program(wellSurface+wellGrid),links=program(wellSurface+wellLink);
+  function gpu({gl,program,ribbon,draw,model,frame,bind,textures}){
+    const grid=program(wellSurface+wellGrid),links=ribbon(wellSurface+wellLink);
     const dots=program(wellPoint,wellGlow);
     const map=gl.createTexture();textures.push(map);
     gl.bindTexture(gl.TEXTURE_2D,map);
@@ -88,7 +88,7 @@ function potentialWells(notes,hubs){
       gl.activeTexture(gl.TEXTURE1);gl.bindTexture(gl.TEXTURE_2D,map);
       gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,width,height,gl.RED,gl.FLOAT,s.field);
       draw(grid,gl.LINE_STRIP,high?502:334,high?441:185,false,setup);
-      draw(links,gl.LINE_STRIP,frame.links,high?49:13,true,setup);
+      draw(links,gl.TRIANGLE_STRIP,frame.links,high?49:13,true,setup);
       draw(dots,gl.POINTS,frame.count);
     };
   }
@@ -128,14 +128,19 @@ void main(){
   int a=int(edge.x),b=int(edge.y);
   vec2 p=record(a,1).xy,q=record(b,1).xy;
   float age=time-edge.z,grow=smoothstep(0.,.48,age);
-  float u=grow*float(gl_VertexID)/steps;
+  float u=grow*float(gl_VertexID/2)/steps;
   vec2 v=mix(p,q,u);
   float f=hash1(uint(gl_InstanceID)+123u);
-  float lift=4.*u*(1.-u)*min(115.,length(q-p)*.122)*(.18+.82*f);
+  float arch=4.*min(115.,length(q-p)*.122)*(.18+.82*f);
+  float lift=u*(1.-u)*arch;
   float pulse=exp(-sq((u-grow)*15.)-age*3.)*16.;
   float energy=mix(.146,.036,edge.w)*(.23+1.6*f*f)*grow;
   light=vec3(1.,.24,.042)*energy*(1.+pulse)*max(record(a,0).w,record(b,0).w)*exposure*scale;
-  gl_Position=surfaceAt(v,depthAt(v)-lift);
+  vec4 center=surfaceAt(v,depthAt(v)-lift);
+  float next=u+.002;
+  vec2 w=mix(p,q,next);
+  vec4 ahead=surfaceAt(w,depthAt(w)-next*(1.-next)*arch);
+  gl_Position=band(center,(ahead.xy-center.xy)*viewport*vec2(1.,-1.));
 }`;
 const wellPoint=`
 out vec3 light;

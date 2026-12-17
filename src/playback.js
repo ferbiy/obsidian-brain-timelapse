@@ -1,3 +1,20 @@
+const linkWidth=(value=1)=>1.7*value;
+
+// Wider group pressure also enlarges the camera bounds. Compensate for
+// that zoom so the spacing control does not double as a size control.
+function markerScale(graph){
+  const offset=(graph.groupSpacing??1)-1;
+  // At five figures the typical dot is already near a pixel in radius.
+  const dense=clamp((graph.nodes.length-2500)/7500);
+  const zoom=1+.19*offset+.085*offset*offset+.11*Math.max(0,offset)**2;
+  return (graph.nodeSize??1)*zoom*(1+.26*dense);
+}
+
+// Keep hubs easy to find among the smaller markers.
+function markerRadius(n,scale){
+  return flatRadius(n,scale)*(1+.08*clamp(n.degree-5,0,6));
+}
+
 // Centred cubic Hermite interpolation with tangents adjusted for the two
 // neighbouring time intervals. All random-access samples use the same path.
 function motionTrack(graph,dim,style=dim===2?'flat':'classic'){
@@ -54,11 +71,11 @@ function motionTrack(graph,dim,style=dim===2?'flat':'classic'){
         const y=b.xyz[j],x=a.xyz[j]??y,p=prev.xyz[j]??x;
         let v=cubic(p,x,y,after.xyz[j])*pulse;
         v+=wobble*Math.cos(phase+2.1*d);
-        // Flat overshoots a spring's arrival just a little. Wow adds a
+        // Flat follows the spring closely. Wow adds a
         // shorter rebound, while the stars ease through the same turn.
         const q=after.xyz[j];
         const curvature=(p-2*x+y)*(1-s)+(x-2*y+q)*s;
-        v+=curvature*(spring?-.045:stars?.20:wow?.015:ink?.055:.09);
+        v+=curvature*(spring?.045:stars?.20:wow?.015:ink?.055:.09);
         if(wow)v+=.32*s*(1-s)*(y-x);
         if(fly<1){
           const center=cubic(prev.centres[h]||a.centres[h],a.centres[h]||b.centres[h],b.centres[h],after.centres[h]);
@@ -68,7 +85,7 @@ function motionTrack(graph,dim,style=dim===2?'flat':'classic'){
         coords[i*3+d]=v;
       }
     }
-    const width=Math.max(115,box[2]-box[0]),height=Math.max(90,box[3]-box[1]);
+    const width=Math.max(138,box[2]-box[0]),height=Math.max(113,box[3]-box[1]);
     return {coords,width,height,x:(box[0]+box[2])/2,y:(box[1]+box[3])/2,depth:box[4]};
   }
   return sample;
@@ -85,14 +102,18 @@ function rimScale(x,y,w,h){
 // Resolve interpolation crossings and perspective foreshortening in screen
 // space, independent of the order of previous seeks. The final pass limits
 // the two visible radii to their available separation, including at birth.
-function screenSpacing(length){
+function screenSpacing(length,groupSpacing=1){
   const next=new Int32Array(length),grid=new Map();
   const x=new Float32Array(length),y=new Float32Array(length),r=new Float32Array(length);
   const ax=new Float32Array(length),ay=new Float32Array(length);
   function separate(count){
     let width=1;
     for(let i=0;i<count;i++)width=Math.max(width,2.4*r[i]);
-    const rounds=count>3500?1:3;
+    // With wide gaps, dense clouds occupy less of the screen. Resolve more
+    // crossings before shrinking their discs in the final safety pass.
+    const wide=groupSpacing>1;
+    const rounds=count>3500 && !wide?1:3;
+    const stiffness=.31+.16*Math.max(0,groupSpacing-1),softness=.12-.07*Math.max(0,groupSpacing-1);
     for(let pass=0;pass<=rounds;pass++){
       grid.clear();
       ax.fill(0,0,count);ay.fill(0,0,count);
@@ -108,7 +129,7 @@ function screenSpacing(length){
               const factor=d/gap;
               r[i]*=factor;r[j]*=factor;
             }else{
-              const f=.31*(gap-d)/Math.sqrt(d2+.12*gap*gap);
+              const f=stiffness*(gap-d)/Math.sqrt(d2+softness*gap*gap);
               ax[i]+=dx*f;ay[i]+=dy*f;ax[j]-=dx*f;ay[j]-=dy*f;
             }
           }
