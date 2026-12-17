@@ -1,6 +1,6 @@
 # Brain timelapse
 
-![Growth in Classic, with new notes joining moving clusters](docs/media/hero.gif)
+![Potential showing a synthetic vault with 1,500 notes in eight folders](docs/screenshots/potential.png)
 
 Watch a vault grow from its earliest note to its current graph. This independent desktop plugin for Obsidian draws each Markdown note and its links as they appear. Choose from eight styles, scroll to zoom, or click a point to open the note in a new tab.
 
@@ -11,7 +11,7 @@ Watch a vault grow from its earliest note to its current graph. This independent
 | Eight-second clip | What to watch | Mid-growth | Final |
 | --- | --- | --- | --- |
 | [**Normal Modes**](docs/motion/modes.mp4) | Each note adds a closed string to its group’s fold. A pulse makes two linked strings vibrate together. Hover the bright attachment point to find a note. | [29s](docs/styles/modes-mid.jpg) | [60s](docs/styles/modes-final.jpg) |
-| [**Potential**](docs/motion/potential.mp4) | Amber notes pull a blue grid into wells. New links trace the slope as the wells deepen and move. | [29s](docs/styles/potential-mid.jpg) | [60s](docs/styles/potential-final.jpg) |
+| [**Potential**](docs/motion/potential.mp4) (default) | Amber notes pull a blue grid into wells. New links trace the slope as the wells deepen and move. | [29s](docs/styles/potential-mid.jpg) | [60s](docs/styles/potential-final.jpg) |
 | [**Collapse**](docs/motion/collapse.mp4) | New notes fall into violet halos. Links form filaments between groups, with gold at the densest cores. | [29s](docs/styles/collapse-mid.jpg) | [60s](docs/styles/collapse-final.jpg) |
 
 The clips show seconds 34–42 of the synthetic vault with all overlays hidden. These styles use the same moving graph as Classic. Each uses its own palette to show vibration, depth or density. Select a group in the legend to isolate it or set a custom group color. The overlapping lines and halos make large patterns easier to see. Flat is useful for tracing individual connections. [See the performance measurements and hardware checklist](docs/NOTES.md#physics-styles).
@@ -39,13 +39,13 @@ The plugin renders each frame locally with WebCodecs. It produces a silent H.264
 
 ## Choose a style
 
-Use the **Style** menu in the tab or **Settings → Brain timelapse**. Switching styles keeps the current time, playback state and highlighted group. All eight use the same timeline. Flat computes and saves its own 2D animation on first use. The other seven styles share a 3D layout. The choice is saved for the vault.
+**Potential** is the default for new vaults. Existing vaults keep their saved style, including Classic. Use the **Style** menu in the tab or **Settings → Brain timelapse**. Switching styles keeps the current time, playback state and highlighted group. All eight use the same timeline. Flat computes and saves its own 2D animation on first use. The other seven styles share a 3D layout. The choice is saved for the vault.
 
 The [three physics styles](#three-new-ways-to-watch-links-form) appear alongside these five. Select a name below to watch seconds 24–32 of growth.
 
 | Eight-second clip | Motion | Early | Mid-growth | Final |
 | --- | --- | --- | --- | --- |
-| [**Classic**](docs/motion/classic.mp4) (default) | Softly floating points and a slow orbit | [8s](docs/styles/classic-1.png) | [30s](docs/styles/classic-2.png) | [60s](docs/styles/classic-3.png) |
+| [**Classic**](docs/motion/classic.mp4) | Softly floating points and a slow orbit | [8s](docs/styles/classic-1.png) | [30s](docs/styles/classic-2.png) | [60s](docs/styles/classic-3.png) |
 | [**Flat**](docs/motion/flat.mp4) | Springy movement and a slight rebound in 2D | [8s](docs/styles/flat-v2-1.png) | [30s](docs/styles/flat-v2-2.png) | [60s](docs/styles/flat-v2-3.png) |
 | [**Constellation**](docs/motion/constellation.mp4) | Slow drift and twinkling stars | [8s](docs/styles/constellation-1.png) | [30s](docs/styles/constellation-2.png) | [60s](docs/styles/constellation-3.png) |
 | [**Ink**](docs/motion/ink.mp4) | Fine pen strokes draw each new connection | [8s](docs/styles/ink-1.png) | [30s](docs/styles/ink-2.png) | [60s](docs/styles/ink-3.png) |
@@ -61,7 +61,7 @@ Requires Obsidian desktop 1.5.0 or later. [Інструкція українсь
 
 ### Manual installation
 
-1. Download the three files from a release or use the included [0.4.0 bundle](release/0.4.0/).
+1. Download the three files from a release or use the included [0.4.1 bundle](release/0.4.1/).
 2. Create `<vault>/.obsidian/plugins/brain-timelapse/`. Copy `main.js`, `manifest.json`, and `styles.css` directly into it. If you use a custom configuration folder, substitute it for `.obsidian`.
 3. Reload Obsidian. Under **Settings → Community plugins**, allow community plugins if needed and enable **Brain timelapse**.
 4. Click the orbit icon in the ribbon or run **Open graph timelapse** from the command palette.
@@ -84,7 +84,8 @@ To update, run BRAT's command for checking beta plugin updates, or enable automa
 The first layout waits for Obsidian’s metadata and link index. A progress bar shows the animation being calculated. The tab opens paused on the completed graph. **Play** starts from the beginning. Drag the slider to pause at a point in history. Years with little activity pass quickly. Dense months get more time. In Flat, Constellation and Wow, bars above the slider show monthly activity, including the number of connections of notes born that month.
 
 - Hover a point to see the note title. Click to open it. Drag to pan in Flat and Ink, then use **Center** to fit the graph again. In the six orbiting styles, drag to rotate, use **Cinematic** to hold the camera still or **Reset view** to resume the orbit.
-- Select a group in the legend to highlight it and its links. Select it again to clear the highlight. Group totals cover the whole vault. The top counters follow playback.
+- Open **View panels** (•••) in the upper right to hide the toolbar or the year and counts. The button stays visible so you can bring either panel back.
+- Select a group in the legend to highlight it and its links. Select it again to clear the highlight. Group totals cover the whole vault. The top counters follow playback. Scroll inside a long list or select its heading to collapse it.
 - Use the quality menu for this tab. **Auto** starts large graphs in low quality and reduces detail if playback slows. Flat and Ink use Canvas 2D. The six orbiting styles use WebGL2, fall back to simpler Canvas 2D rendering when needed and switch back when the WebGL context returns.
 - Visible graphs update during playback. Hidden tabs pause and catch up when shown. After an edit the plugin reuses matching keyframes and rebuilds the timeline from the first changed frame. **Recompute layout** rebuilds the active layout from scratch, useful after big changes to folders or links.
 
@@ -102,6 +103,8 @@ Only valid calendar days from 2000-01-01 through today count. The first matching
 Hollow points mark the two approximate sources. Exact here means the plugin found an explicit date in the properties or path.
 
 ## Settings
+
+In **Settings → Brain timelapse**, **Show toolbar** and **Show year and counts** control the graph tab. The command palette also offers **Toggle toolbar** and **Toggle year and counts**. The plugin remembers both choices for the vault. Hiding the year gives long folder lists more space. Video exports have separate controls for dates, counters and the legend.
 
 Open **Graph appearance** in the tab toolbar or go to **Settings → Brain timelapse**. All eight styles and video exports use the same three sliders. Each runs from 0.5× to 2.0× in steps of 0.1×. **Reset to defaults** in the toolbar restores all three to 1.0×.
 
@@ -135,13 +138,14 @@ node tests/smoke.cjs
 node tests/motion.cjs
 ```
 
-The build also writes the three release assets to `release/0.4.0/`. The generator creates disposable `test-vault`, `test-vault-tiny` and `test-vault-empty` folders with the plugin enabled. Rerunning overwrites generated examples and their plugin configuration. Keep personal notes out of those folders.
+The build also writes the three release assets to `release/0.4.1/`. The generator creates disposable `test-vault`, `test-vault-tiny` and `test-vault-empty` folders with the plugin enabled. Rerunning overwrites generated examples and their plugin configuration. Keep personal notes out of those folders.
 
-With an existing Playwright installation and its Chromium browser, run the offline tests below. The first refreshes the three Classic screenshots. The second compares the original five styles and rebuilds the stills and labelled sheets in `docs/styles/`. Use `node tests/styles.cjs --flat` to refresh only the new Flat images and the before/after sheet. The original `flat-1.png` through `flat-3.png` are the fixed baseline. The motion check compares screenshots after seeking and measures projected overlaps and movement. The physics check tests seeking, interaction, fallback and WebGL throughput. The documentation renderer uses local FFmpeg for eight style clips, the link close-up and the README GIF. Use `ONLY_STYLE=collapse` to refresh a single physics clip and its stills, then `ONLY_STYLE=sheet` to refresh the comparison. The export tests use `ffprobe` to verify the plugin’s video and exercise the MP4 muxer with a synthetic H.264 keyframe. The plugin itself uses neither tool. Set `TEST_4K=1` for the optional 4K download check on supported devices.
+With an existing Playwright installation and its Chromium browser, run the offline tests below. The browser test refreshes the Potential screenshot above. The panel test measures the legend in English and Ukrainian across all eight styles. The style comparison rebuilds the stills and labelled sheets in `docs/styles/`. Pass `--no-media` to the browser, style or export test to keep the current examples. Use `node tests/styles.cjs --flat` to refresh only the new Flat images and the before/after sheet. The original `flat-1.png` through `flat-3.png` are the fixed baseline. The motion check compares screenshots after seeking and measures projected overlaps and movement. The physics check tests seeking, interaction, fallback and WebGL throughput. The documentation renderer uses local FFmpeg for eight style clips, the link close-up and the [Classic GIF](docs/media/hero.gif). Use `ONLY_STYLE=collapse` to refresh a single physics clip and its stills, then `ONLY_STYLE=sheet` to refresh the comparison. The export tests use `ffprobe` to verify the plugin’s video and exercise the MP4 muxer with a synthetic H.264 keyframe. The plugin itself uses neither tool. Set `TEST_4K=1` for the optional 4K download check on supported devices.
 
 ```sh
 export PLAYWRIGHT_PATH=/path/to/node_modules/playwright
 node tests/browser.cjs
+node tests/panels.cjs
 node tests/styles.cjs
 node tests/motion-browser.cjs
 node tests/spacing.cjs

@@ -17,13 +17,19 @@ Run on Obsidian desktop 1.5.0 and a current version. Record the app and installe
 
 ## Styles
 
-1. With fresh settings, expect Classic. Pause halfway and select a group. Use the tab menu to switch through Flat, Constellation, Ink, Wow, Normal Modes, Potential and Collapse. Check that the date, counters, time and group selection stay the same. Compare with the [synthetic examples](styles/sheet.jpg).
+1. With fresh settings, expect [Potential](screenshots/potential.png). An upgrade should keep any saved style, including Classic. Pause halfway and select a group. Use the tab menu to switch through Classic, Flat, Constellation, Ink, Wow, Normal Modes and Collapse. Check that the date, counters, time and group selection stay the same. Compare with the [synthetic examples](styles/sheet.jpg).
 2. Try play, pause, slider, legend, hover and opening a note in each style. Pan and center Flat and Ink. Rotate and reset the six orbiting views. Scroll to zoom in all eight.
 3. Switch light and dark themes while paused. Check Flat against the theme background and graph colors, and Ink for dark strokes on light paper or pale strokes on dark paper. Check that a custom group color stays selected in every style.
 4. Change **Style** in plugin settings while playing. Check that playback continues, the tab selector updates and reopening the vault remembers the choice.
 5. In Flat, check for compact groups, springy arrivals and a sparse outer ring. Check that the diagram fits beside the legend and above the controls after centering and resizing. Hover a note, then a group in the legend. Related links should stand out and unrelated notes should dim. Move away to restore the previous selection. Check that new links briefly brighten and fade.
 6. In each style, check that the camera follows growing groups and links tug on existing notes. Pause at 26 seconds, jump forward and backward, then return to 26 seconds without changing the camera. The positions should match. Watch the [link close-up](motion/link-pull.mp4) for a comparison. Expect groups to move together as links form. Check that the core fills the pane and dots stay distinct. Compare Classic’s float, Constellation’s twinkle, Ink’s drawn strokes and Wow’s pulses.
 7. Switch between Classic and Flat after adding a linked note. Verify that both `positions` and `flatPositions` in plugin data catch up on use, that a rename or deletion affects both, and that reopening Flat reuses its positions.
+
+## View panels
+
+1. Open **View panels** (•••) with Enter. Tab to **Show toolbar** and press Space. The button should stay available. Use it to hide the year and counts too. Reopen the vault and check that both choices persist.
+2. Restore each panel separately from the settings tab and try **Toggle toolbar** and **Toggle year and counts** in the command palette. Verify playback and selection stay unchanged. Hiding the year should give long lists more space. Verify that export still offers its own date and counter choices.
+3. Try English and Ukrainian in short and narrow panes. Expand the legend, scroll to the last folder and hover a truncated name to see it in full. Check for clear gaps above and below the list, including while resizing.
 
 ## Graph appearance
 

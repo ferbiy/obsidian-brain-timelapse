@@ -3,7 +3,8 @@ const DEFAULTS = {
   keys: 'date, created, date_created, dates, published',
   excluded: '_templates, templates', groupBy: 'folder', language: 'en',
   groupSpacing: 1, nodeSize: 1, linkThickness: 1,
-  duration: 60, style: 'classic', quality: 'auto', colors: {}
+  showToolbar: true, showYear: true,
+  duration: 60, style: 'potential', quality: 'auto', colors: {}
 };
 function graphScales({groupSpacing=1,nodeSize=1,linkThickness=1}){
   return {groupSpacing,nodeSize,linkThickness};

@@ -27,7 +27,7 @@ function makeFlatScene(canvas,graph,quality,output){
     }
     const box=canvas.getBoundingClientRect();
     const area=cls=>root.querySelector('.bt-'+cls)?.getBoundingClientRect();
-    const legend=area('legend'),info=area('info'),tools=area('tools'),controls=area('controls');
+    const legend=area('legend'),info=area('info'),tools=area('corner'),controls=area('controls');
     const margin=Math.max(9,Math.min(w,h)*.022);
     const left=Math.max(legend?.right||0,info?.right||0)-box.left+margin;
     const top=(tools?.bottom||box.top)-box.top+margin;

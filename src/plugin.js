@@ -143,6 +143,9 @@ class TimelapseSettings extends PluginSettingTab {
     dropdownRow('language',tr('Language','Мова'),{auto:tr('Auto','Авто'),en:'English',uk:'Українська'});
     dropdownRow('style',tr('Style','Стиль'),styleNames(tr));
     dropdownRow('quality',tr('Quality','Якість'),{auto:tr('Auto','Авто'),low:tr('Low','Низька'),high:tr('High','Висока')});
+    for(const [key,name] of Object.entries(panelNames(tr))){
+      row(name).addToggle(toggle=>toggle.setValue(s[key]).onChange(value=>p.configure(key,value)));
+    }
     for(const [key,name] of Object.entries(scaleNames(tr))){
       const setting=row(name);
       setting.addSlider(slider=>{
@@ -221,6 +224,7 @@ class BrainTimelapse extends Plugin {
     }));
     const data=await this.loadData() || {};
     this.settings={...DEFAULTS,...data.settings};
+    for(const key of ['showToolbar','showYear'])if(typeof this.settings[key]!=='boolean')this.settings[key]=DEFAULTS[key];
     for(const key of Object.keys(graphScales(DEFAULTS)))this.settings[key]=scaleValue(this.settings[key]);
     for(const key of ['keys','excluded'])if(typeof this.settings[key]!=='string')this.settings[key]=DEFAULTS[key];
     if(!Number.isInteger(this.settings.duration)||this.settings.duration<1||this.settings.duration>3600)this.settings.duration=60;
@@ -245,6 +249,10 @@ class BrainTimelapse extends Plugin {
       await this.openGraph();
       this.refresh(true);
     }});
+    this.toolbarCommand=this.addCommand({id:'toggle-toolbar',name:this.tr('Toggle toolbar','Показати або сховати панель інструментів'),
+      callback:()=>this.configure('showToolbar',!this.settings.showToolbar)});
+    this.yearCommand=this.addCommand({id:'toggle-year',name:this.tr('Toggle year and counts','Показати або сховати рік і лічильники'),
+      callback:()=>this.configure('showYear',!this.settings.showYear)});
     this.addSettingTab(new TimelapseSettings(this.app,this));
     this.register(()=>{
       this.closed=true;
@@ -320,6 +328,11 @@ class BrainTimelapse extends Plugin {
     }
     const before=this.tr;
     this.settings={...this.settings,[key]:value};
+    if(key==='showToolbar' || key==='showYear'){
+      for(const view of this.views())view.player?.showPanels(this.settings);
+      this.persist();
+      return;
+    }
     if(key==='style'){
       this.persist();
       const current=this.views().find(v=>v.visible && v.player && v.seen===this.revision);
@@ -347,6 +360,8 @@ class BrainTimelapse extends Plugin {
       translateCommand(this.openCommand,'Open graph timelapse','Відкрити таймлапс графа');
       translateCommand(this.exportCommand,'Export timelapse as video','Експортувати таймлапс як відео');
       translateCommand(this.layoutCommand,'Recompute layout','Перерахувати розташування');
+      translateCommand(this.toolbarCommand,'Toggle toolbar','Показати або сховати панель інструментів');
+      translateCommand(this.yearCommand,'Toggle year and counts','Показати або сховати рік і лічильники');
       label(this.ribbon,this.tr('Open graph timelapse','Відкрити таймлапс графа'));
     }
     if(key==='groupBy'){this.positions={};this.flatPositions={};this.motion={};}

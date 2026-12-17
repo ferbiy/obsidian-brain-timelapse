@@ -45,7 +45,7 @@ async function checkExport(page,seek){
   await click('export');
   await ready();
   checkHidden(await labels());
-  assert.equal(await page.inputValue('.bt-out-style'),'classic');
+  assert.equal(await page.inputValue('.bt-out-style'),'potential');
   assert.deepEqual(await page.evaluate(()=>view.exportDialog.options().range),[0,60]);
   await page.fill('.bt-out-seconds','3');
   await select('height','720');
@@ -77,7 +77,7 @@ async function checkExport(page,seek){
   for(const style of ['flat','ink','wow','constellation','modes','potential','collapse','classic']){
     await select('style',style);await ready();
     assert.ok(await page.evaluate(()=>view.exportDialog.plan.options.range[0]>0 && view.exportDialog.plan.options.range[1]<60));
-    assert.equal(await page.inputValue('.bt-style'),'classic');
+    assert.equal(await page.inputValue('.bt-style'),'potential');
   }
   await click('start');
   await page.waitForFunction(()=>document.querySelector('.bt-encoding').value>0);

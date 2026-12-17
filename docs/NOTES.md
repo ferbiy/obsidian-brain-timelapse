@@ -1,6 +1,14 @@
-# 0.4.0 verification notes
+# 0.4.1 verification notes
 
-The installable files are in `release/0.4.0/`. The CommonJS entry point is generated from readable source using only Node built-ins. The plugin reads live Markdown files and resolved links. Plugin data holds settings, path-keyed positions and separate compressed 3D and Flat keyframes.
+The installable files are in `release/0.4.1/`. The CommonJS entry point is generated from readable source using only Node built-ins. The plugin reads live Markdown files and resolved links. Plugin data holds settings, path-keyed positions and separate compressed 3D and Flat keyframes.
+
+## Default style and panels
+
+Fresh settings opened [Potential](screenshots/potential.png). The plugin saves the entire settings object, so a saved Classic may be the previous default or a deliberate choice. Both cases retain Classic.
+
+In offline Chromium, `node tests/panels.cjs` measured 336 combinations of eight styles, English and Ukrainian, 5, 8 and 30 long folder names, and seven pane sizes from 640 × 340 to 1440 × 900, including 420 × 700. The smallest measured gap was 10 CSS pixels above and below the expanded legend. The last row remained reachable. Hiding the year increased the list height in every 30-folder case. Keyboard access, settings, commands, persistence after reload and independent export controls passed. The [desktop checklist](TEST-IN-OBSIDIAN.md#view-panels) covers the real host and themes.
+
+The following appearance measurements and sample media are from 0.4.0. The graph simulation and video overlays are unchanged in 0.4.1.
 
 ## Group spacing, node size and link thickness
 

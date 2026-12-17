@@ -36,6 +36,12 @@ function label(el,name) {
 function formatTime(seconds) {
   return Math.floor(seconds/60)+':'+String(Math.floor(seconds%60)).padStart(2,'0');
 }
+function panelNames(tr){
+  return {
+    showToolbar:tr('Show toolbar','Показувати панель інструментів'),
+    showYear:tr('Show year and counts','Показувати рік і лічильники')
+  };
+}
 function scaleNames(tr){
   return {
     groupSpacing:tr('Group spacing','Відстань між групами'),
@@ -45,7 +51,7 @@ function scaleNames(tr){
 }
 const multiple=value=>value.toFixed(1)+'×';
 
-function createPlayer(root, graph, settings, openNote, previous={}, changeStyle, openExport, changeScale) {
+function createPlayer(root, graph, settings, openNote, previous={}, changeStyle, openExport, configure) {
   const doc=root.ownerDocument, win=doc.defaultView, tr=translator(settings);
   const {duration,style}=settings;
   const planar=planarStyle(style);
@@ -70,7 +76,9 @@ function createPlayer(root, graph, settings, openNote, previous={}, changeStyle,
   scene.select(selected);
   let fallback=!planar && scene.mode==='Canvas 2D';
   canvas.setAttribute('aria-label',planar?tr('Drag to pan, scroll to zoom, click a note to open it','Тягніть для переміщення, прокручуйте для масштабу, натисніть на нотатку, щоб відкрити її'):tr('Drag to orbit, scroll to zoom, click a note to open it','Тягніть для обертання, прокручуйте для масштабу, натисніть на нотатку, щоб відкрити її'));
-  const info=element(root,'div','info');
+  const overlay=element(root,'div','overlay');
+  const sidebar=element(overlay,'div','sidebar');
+  const info=element(sidebar,'div','info');
   const year=element(info,'div','year');
   const month=element(info,'div','month');
   const stats=element(info,'div','stats');
@@ -81,7 +89,8 @@ function createPlayer(root, graph, settings, openNote, previous={}, changeStyle,
     return value;
   }
   const notes=stat(tr('Notes','Нотатки')), links=stat(tr('Links','Зв’язки'));
-  const tools=element(root,'div','tools');
+  const corner=element(root,'div','corner');
+  const tools=element(corner,'div','tools');
   function button(parent,cls,name,icon) {
     const b=element(parent,'button',cls);
     b.type='button'; label(b,name);
@@ -135,24 +144,11 @@ function createPlayer(root, graph, settings, openNote, previous={}, changeStyle,
     };
     update(settings[key]);
     controlsByKey.set(key,update);
-    input.oninput=()=>changeScale(key,+input.value);
+    input.oninput=()=>configure(key,+input.value);
   }
   const defaults=button(panel,'reset-scales',tr('Reset to defaults','Відновити типові значення'));
   defaults.textContent=defaults.title;
-  defaults.onclick=()=>{for(const key of controlsByKey.keys())changeScale(key,1);};
-  function showPanel(open){
-    panel.hidden=!open;
-    tune.setAttribute('aria-expanded',String(open));
-  }
-  showPanel(false);
-  tune.onclick=()=>showPanel(panel.hidden);
-  function closePanel(e){
-    if(!panel.hidden && !panel.contains(e.target) && !tune.contains(e.target))showPanel(false);
-  }
-  tools.onkeydown=e=>{
-    if(e.key==='Escape' && !panel.hidden){showPanel(false);tune.focus();e.stopPropagation();}
-  };
-  doc.addEventListener('pointerdown',closePanel,true);
+  defaults.onclick=()=>{for(const key of controlsByKey.keys())configure(key,1);};
   function adjust(key,value){
     controlsByKey.get(key)(value);
     if(key==='linkThickness'){
@@ -165,7 +161,52 @@ function createPlayer(root, graph, settings, openNote, previous={}, changeStyle,
   const exportButton=button(tools,'export',exportLabel,'download');
   element(exportButton,'span',null,exportLabel);
   exportButton.onclick=openExport;
-  const legend=element(root,'div','legend');
+  // Keep the panel switch outside the toolbar so it is always reachable.
+  const panels=button(corner,'panels',tr('View panels','Панелі перегляду'),'more-horizontal');
+  const options=element(corner,'div','panel-options');
+  const checks={};
+  function showPanels(values){
+    tools.hidden=!values.showToolbar;
+    info.hidden=!values.showYear;
+    for(const [key,input] of Object.entries(checks))input.checked=values[key];
+    if(tools.hidden)popup(null);
+    if(style==='flat')resize();
+  }
+  for(const [key,name] of Object.entries(panelNames(tr))){
+    const row=element(options,'label');
+    const input=checks[key]=element(row,'input',key);
+    input.type='checkbox';
+    element(row,'span',null,name);
+    input.onchange=()=>{
+      configure(key,input.checked);
+      popup(null);
+      panels.focus();
+    };
+  }
+  const popups=[[tune,panel],[panels,options]];
+  function popup(active){
+    for(const [trigger,box] of popups){
+      box.hidden=box!==active;
+      trigger.setAttribute('aria-expanded',String(!box.hidden));
+    }
+  }
+  popup(null);
+  for(const [trigger,box] of popups)trigger.onclick=()=>popup(box.hidden?box:null);
+  function closePanel(e){
+    for(const [trigger,box] of popups){
+      if(!box.hidden && !box.contains(e.target) && !trigger.contains(e.target))popup(null);
+    }
+  }
+  corner.onkeydown=e=>{
+    if(e.key!=='Escape')return;
+    for(const [trigger,box] of popups)if(!box.hidden){
+      popup(null);trigger.focus();e.stopPropagation();break;
+    }
+  };
+  doc.addEventListener('pointerdown',closePanel,true);
+  doc.addEventListener('focusin',closePanel,true);
+  showPanels(settings);
+  const legend=element(sidebar,'div','legend');
   const heading=button(legend,'heading',tr('Toggle legend','Показати або сховати легенду'),'chevron-down');
   element(heading,'span',null,settings.groupBy==='tag'?tr('Tags','Теги'):tr('Folders','Папки'));
   const entries=element(legend,'div','entries');
@@ -209,7 +250,7 @@ function createPlayer(root, graph, settings, openNote, previous={}, changeStyle,
   };
   const tip=element(root,'div','tooltip');
   tip.hidden=true;
-  const controls=element(root,'div','controls');
+  const controls=element(overlay,'div','controls');
   const toggle=button(controls,'play',tr('Play','Відтворити'));
   const track=element(controls,'div','track');
   const bars=element(track,'div','bars');
@@ -373,6 +414,7 @@ function createPlayer(root, graph, settings, openNote, previous={}, changeStyle,
     canvas.removeEventListener('webglcontextrestored',contextRestored);
     themeObserver?.disconnect();
     doc.removeEventListener('pointerdown',closePanel,true);
+    doc.removeEventListener('focusin',closePanel,true);
     scene.dispose();
     delete root.dataset.style;
     empty(root);
@@ -422,7 +464,7 @@ function createPlayer(root, graph, settings, openNote, previous={}, changeStyle,
   const themeObserver=planar?new win.MutationObserver(refreshTheme):null;
   themeObserver?.observe(doc.body,{attributes:true,attributeFilter:['class','style']});
   themeObserver?.observe(doc.documentElement,{attributes:true,attributeFilter:['class','style']});
-  const player={scene,style,adjust,close,seek,pause:()=>play(false),setGraph,recolor,setVisible,resize,refreshTheme,get graph(){return graph;},
+  const player={scene,style,showPanels,adjust,close,seek,pause:()=>play(false),setGraph,recolor,setVisible,resize,refreshTheme,get graph(){return graph;},
     state:()=>({time,playing,choice,visible,highlighted:graph.groups[selected]?.name})};
   function contextLost(e){
     e.preventDefault();

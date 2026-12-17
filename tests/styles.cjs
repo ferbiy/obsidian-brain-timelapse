@@ -4,6 +4,7 @@ const fs=require('node:fs');
 const assert=require('node:assert/strict');
 const run=require('./browser.cjs');
 const dir='docs/styles';
+const media=!process.argv.includes('--no-media');
 const flatOnly=process.argv.includes('--flat');
 const styles=['classic','flat','constellation','ink','wow'];
 const times=[8,30,60];
@@ -49,7 +50,7 @@ async function checkInteraction(page,checkFlat){
 
 async function capture(page,seek,checkFlat){
   const original=await page.evaluate(()=>({reads:window.reads,style:plugin.settings.style}));
-  assert.equal(original.style,'classic');
+  assert.equal(original.style,'potential');
   const stamps=[];
   for(const style of flatOnly?['flat']:styles){
     await page.mouse.move(1,1);
@@ -71,7 +72,7 @@ async function capture(page,seek,checkFlat){
       }));
       if(style==='classic'||flatOnly)stamps.push(stamp);
       else assert.deepEqual(stamp,stamps[i]);
-      await page.screenshot({path:name(style,i)});
+      if(media)await page.screenshot({path:name(style,i)});
     }
     if(style==='flat')await checkInteraction(page,checkFlat);
     const point=await page.evaluate(()=>view.player.scene.screenPoint(0));
@@ -108,7 +109,7 @@ async function capture(page,seek,checkFlat){
       }
       await seek(60);
       await page.mouse.move(1,1);
-      if(style==='flat')await page.screenshot({path:dir+'/flat-v2-dark.png'});
+      if(media && style==='flat')await page.screenshot({path:dir+'/flat-v2-dark.png'});
       if(process.env.DARK_PREVIEWS)await page.screenshot({path:process.env.DARK_PREVIEWS+'/'+style+'-dark.png'});
       const light=await setTheme(false);
       assert.ok(light.every(v=>v>202));
@@ -168,8 +169,8 @@ async function makeSheet(browser,stamps,beforeAfter=false){
   try {
     let stamps;
     await run(browser,'test-vault',1500,false,async(...args)=>{stamps=await capture(...args);});
-    if(!flatOnly)await makeSheet(browser,stamps);
-    await makeSheet(browser,stamps,true);
+    if(media && !flatOnly)await makeSheet(browser,stamps);
+    if(media)await makeSheet(browser,stamps,true);
     console.log('Style comparison passed',stamps);
   } finally {await browser.close();}
 })().catch(err=>{console.error(err);process.exitCode=1;});

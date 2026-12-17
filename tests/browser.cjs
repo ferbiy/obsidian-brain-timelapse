@@ -19,7 +19,7 @@ function stress(count) {
 async function checkFlat(page){
   const result=await page.evaluate(()=>{
     const box=cls=>document.querySelector('.bt-'+cls).getBoundingClientRect();
-    const avoid=['legend','info','controls','tools'].map(box);
+    const avoid=['legend','info','controls','corner'].map(box);
     const cells=new Map(),canvas=box('scene');
     let overlaps=0,clipped=0,smallest=Infinity;
     for(let i=0;i<view.player.graph.nodes.length;i++){
@@ -116,15 +116,13 @@ async function run(browser,folder,count,fallback=false,compare=null) {
     if(count===1500){
       assert.equal(await page.locator('.bt-stats strong').last().textContent(),'3,069');
       assert.equal(await page.locator('.bt-group').count(),8);
-      const capture=async name=>{await page.screenshot({path:'docs/screenshots/'+name+'.png'});};
-      await capture('overview');
+      assert.equal(await page.inputValue('.bt-style'),'potential');
+      if(!process.argv.includes('--no-media'))await page.screenshot({path:'docs/screenshots/potential.png'});
       await seek(14);
-      await capture('growth');
       await seek(49);
       await page.locator('.bt-group').nth(5).click();
       await page.mouse.move(840,390);await page.mouse.down();await page.mouse.move(946,420);await page.mouse.up();
       await page.mouse.move(10,10);
-      await capture('orbit');
       await page.locator('.bt-group').nth(5).click();
       await page.locator('.bt-camera').click();
       await page.selectOption('.bt-quality','low');
@@ -170,6 +168,9 @@ async function run(browser,folder,count,fallback=false,compare=null) {
     await page.waitForFunction(n=>window.reads>n,before);
     await page.locator('.bt-play').click();
     if(count===5){
+      // Exercise the transparent sky legend and restore this saved style on reload.
+      await page.selectOption('.bt-style','classic');
+      await wait(()=>view.player.style==='classic');
       await page.evaluate(()=>{
         window.firstCanvas=document.querySelector('canvas');
         window.firstScene=view.player.scene;

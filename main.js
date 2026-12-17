@@ -6,7 +6,8 @@ const DEFAULTS = {
   keys: 'date, created, date_created, dates, published',
   excluded: '_templates, templates', groupBy: 'folder', language: 'en',
   groupSpacing: 1, nodeSize: 1, linkThickness: 1,
-  duration: 60, style: 'classic', quality: 'auto', colors: {}
+  showToolbar: true, showYear: true,
+  duration: 60, style: 'potential', quality: 'auto', colors: {}
 };
 function graphScales({groupSpacing=1,nodeSize=1,linkThickness=1}){
   return {groupSpacing,nodeSize,linkThickness};
@@ -1341,7 +1342,7 @@ function makeFlatScene(canvas,graph,quality,output){
     }
     const box=canvas.getBoundingClientRect();
     const area=cls=>root.querySelector('.bt-'+cls)?.getBoundingClientRect();
-    const legend=area('legend'),info=area('info'),tools=area('tools'),controls=area('controls');
+    const legend=area('legend'),info=area('info'),tools=area('corner'),controls=area('controls');
     const margin=Math.max(9,Math.min(w,h)*.022);
     const left=Math.max(legend?.right||0,info?.right||0)-box.left+margin;
     const top=(tools?.bottom||box.top)-box.top+margin;
@@ -2759,6 +2760,12 @@ function label(el,name) {
 function formatTime(seconds) {
   return Math.floor(seconds/60)+':'+String(Math.floor(seconds%60)).padStart(2,'0');
 }
+function panelNames(tr){
+  return {
+    showToolbar:tr('Show toolbar','Показувати панель інструментів'),
+    showYear:tr('Show year and counts','Показувати рік і лічильники')
+  };
+}
 function scaleNames(tr){
   return {
     groupSpacing:tr('Group spacing','Відстань між групами'),
@@ -2768,7 +2775,7 @@ function scaleNames(tr){
 }
 const multiple=value=>value.toFixed(1)+'×';
 
-function createPlayer(root, graph, settings, openNote, previous={}, changeStyle, openExport, changeScale) {
+function createPlayer(root, graph, settings, openNote, previous={}, changeStyle, openExport, configure) {
   const doc=root.ownerDocument, win=doc.defaultView, tr=translator(settings);
   const {duration,style}=settings;
   const planar=planarStyle(style);
@@ -2793,7 +2800,9 @@ function createPlayer(root, graph, settings, openNote, previous={}, changeStyle,
   scene.select(selected);
   let fallback=!planar && scene.mode==='Canvas 2D';
   canvas.setAttribute('aria-label',planar?tr('Drag to pan, scroll to zoom, click a note to open it','Тягніть для переміщення, прокручуйте для масштабу, натисніть на нотатку, щоб відкрити її'):tr('Drag to orbit, scroll to zoom, click a note to open it','Тягніть для обертання, прокручуйте для масштабу, натисніть на нотатку, щоб відкрити її'));
-  const info=element(root,'div','info');
+  const overlay=element(root,'div','overlay');
+  const sidebar=element(overlay,'div','sidebar');
+  const info=element(sidebar,'div','info');
   const year=element(info,'div','year');
   const month=element(info,'div','month');
   const stats=element(info,'div','stats');
@@ -2804,7 +2813,8 @@ function createPlayer(root, graph, settings, openNote, previous={}, changeStyle,
     return value;
   }
   const notes=stat(tr('Notes','Нотатки')), links=stat(tr('Links','Зв’язки'));
-  const tools=element(root,'div','tools');
+  const corner=element(root,'div','corner');
+  const tools=element(corner,'div','tools');
   function button(parent,cls,name,icon) {
     const b=element(parent,'button',cls);
     b.type='button'; label(b,name);
@@ -2858,24 +2868,11 @@ function createPlayer(root, graph, settings, openNote, previous={}, changeStyle,
     };
     update(settings[key]);
     controlsByKey.set(key,update);
-    input.oninput=()=>changeScale(key,+input.value);
+    input.oninput=()=>configure(key,+input.value);
   }
   const defaults=button(panel,'reset-scales',tr('Reset to defaults','Відновити типові значення'));
   defaults.textContent=defaults.title;
-  defaults.onclick=()=>{for(const key of controlsByKey.keys())changeScale(key,1);};
-  function showPanel(open){
-    panel.hidden=!open;
-    tune.setAttribute('aria-expanded',String(open));
-  }
-  showPanel(false);
-  tune.onclick=()=>showPanel(panel.hidden);
-  function closePanel(e){
-    if(!panel.hidden && !panel.contains(e.target) && !tune.contains(e.target))showPanel(false);
-  }
-  tools.onkeydown=e=>{
-    if(e.key==='Escape' && !panel.hidden){showPanel(false);tune.focus();e.stopPropagation();}
-  };
-  doc.addEventListener('pointerdown',closePanel,true);
+  defaults.onclick=()=>{for(const key of controlsByKey.keys())configure(key,1);};
   function adjust(key,value){
     controlsByKey.get(key)(value);
     if(key==='linkThickness'){
@@ -2888,7 +2885,52 @@ function createPlayer(root, graph, settings, openNote, previous={}, changeStyle,
   const exportButton=button(tools,'export',exportLabel,'download');
   element(exportButton,'span',null,exportLabel);
   exportButton.onclick=openExport;
-  const legend=element(root,'div','legend');
+  // Keep the panel switch outside the toolbar so it is always reachable.
+  const panels=button(corner,'panels',tr('View panels','Панелі перегляду'),'more-horizontal');
+  const options=element(corner,'div','panel-options');
+  const checks={};
+  function showPanels(values){
+    tools.hidden=!values.showToolbar;
+    info.hidden=!values.showYear;
+    for(const [key,input] of Object.entries(checks))input.checked=values[key];
+    if(tools.hidden)popup(null);
+    if(style==='flat')resize();
+  }
+  for(const [key,name] of Object.entries(panelNames(tr))){
+    const row=element(options,'label');
+    const input=checks[key]=element(row,'input',key);
+    input.type='checkbox';
+    element(row,'span',null,name);
+    input.onchange=()=>{
+      configure(key,input.checked);
+      popup(null);
+      panels.focus();
+    };
+  }
+  const popups=[[tune,panel],[panels,options]];
+  function popup(active){
+    for(const [trigger,box] of popups){
+      box.hidden=box!==active;
+      trigger.setAttribute('aria-expanded',String(!box.hidden));
+    }
+  }
+  popup(null);
+  for(const [trigger,box] of popups)trigger.onclick=()=>popup(box.hidden?box:null);
+  function closePanel(e){
+    for(const [trigger,box] of popups){
+      if(!box.hidden && !box.contains(e.target) && !trigger.contains(e.target))popup(null);
+    }
+  }
+  corner.onkeydown=e=>{
+    if(e.key!=='Escape')return;
+    for(const [trigger,box] of popups)if(!box.hidden){
+      popup(null);trigger.focus();e.stopPropagation();break;
+    }
+  };
+  doc.addEventListener('pointerdown',closePanel,true);
+  doc.addEventListener('focusin',closePanel,true);
+  showPanels(settings);
+  const legend=element(sidebar,'div','legend');
   const heading=button(legend,'heading',tr('Toggle legend','Показати або сховати легенду'),'chevron-down');
   element(heading,'span',null,settings.groupBy==='tag'?tr('Tags','Теги'):tr('Folders','Папки'));
   const entries=element(legend,'div','entries');
@@ -2932,7 +2974,7 @@ function createPlayer(root, graph, settings, openNote, previous={}, changeStyle,
   };
   const tip=element(root,'div','tooltip');
   tip.hidden=true;
-  const controls=element(root,'div','controls');
+  const controls=element(overlay,'div','controls');
   const toggle=button(controls,'play',tr('Play','Відтворити'));
   const track=element(controls,'div','track');
   const bars=element(track,'div','bars');
@@ -3096,6 +3138,7 @@ function createPlayer(root, graph, settings, openNote, previous={}, changeStyle,
     canvas.removeEventListener('webglcontextrestored',contextRestored);
     themeObserver?.disconnect();
     doc.removeEventListener('pointerdown',closePanel,true);
+    doc.removeEventListener('focusin',closePanel,true);
     scene.dispose();
     delete root.dataset.style;
     empty(root);
@@ -3145,7 +3188,7 @@ function createPlayer(root, graph, settings, openNote, previous={}, changeStyle,
   const themeObserver=planar?new win.MutationObserver(refreshTheme):null;
   themeObserver?.observe(doc.body,{attributes:true,attributeFilter:['class','style']});
   themeObserver?.observe(doc.documentElement,{attributes:true,attributeFilter:['class','style']});
-  const player={scene,style,adjust,close,seek,pause:()=>play(false),setGraph,recolor,setVisible,resize,refreshTheme,get graph(){return graph;},
+  const player={scene,style,showPanels,adjust,close,seek,pause:()=>play(false),setGraph,recolor,setVisible,resize,refreshTheme,get graph(){return graph;},
     state:()=>({time,playing,choice,visible,highlighted:graph.groups[selected]?.name})};
   function contextLost(e){
     e.preventDefault();
@@ -3864,6 +3907,9 @@ class TimelapseSettings extends PluginSettingTab {
     dropdownRow('language',tr('Language','Мова'),{auto:tr('Auto','Авто'),en:'English',uk:'Українська'});
     dropdownRow('style',tr('Style','Стиль'),styleNames(tr));
     dropdownRow('quality',tr('Quality','Якість'),{auto:tr('Auto','Авто'),low:tr('Low','Низька'),high:tr('High','Висока')});
+    for(const [key,name] of Object.entries(panelNames(tr))){
+      row(name).addToggle(toggle=>toggle.setValue(s[key]).onChange(value=>p.configure(key,value)));
+    }
     for(const [key,name] of Object.entries(scaleNames(tr))){
       const setting=row(name);
       setting.addSlider(slider=>{
@@ -3942,6 +3988,7 @@ class BrainTimelapse extends Plugin {
     }));
     const data=await this.loadData() || {};
     this.settings={...DEFAULTS,...data.settings};
+    for(const key of ['showToolbar','showYear'])if(typeof this.settings[key]!=='boolean')this.settings[key]=DEFAULTS[key];
     for(const key of Object.keys(graphScales(DEFAULTS)))this.settings[key]=scaleValue(this.settings[key]);
     for(const key of ['keys','excluded'])if(typeof this.settings[key]!=='string')this.settings[key]=DEFAULTS[key];
     if(!Number.isInteger(this.settings.duration)||this.settings.duration<1||this.settings.duration>3600)this.settings.duration=60;
@@ -3966,6 +4013,10 @@ class BrainTimelapse extends Plugin {
       await this.openGraph();
       this.refresh(true);
     }});
+    this.toolbarCommand=this.addCommand({id:'toggle-toolbar',name:this.tr('Toggle toolbar','Показати або сховати панель інструментів'),
+      callback:()=>this.configure('showToolbar',!this.settings.showToolbar)});
+    this.yearCommand=this.addCommand({id:'toggle-year',name:this.tr('Toggle year and counts','Показати або сховати рік і лічильники'),
+      callback:()=>this.configure('showYear',!this.settings.showYear)});
     this.addSettingTab(new TimelapseSettings(this.app,this));
     this.register(()=>{
       this.closed=true;
@@ -4041,6 +4092,11 @@ class BrainTimelapse extends Plugin {
     }
     const before=this.tr;
     this.settings={...this.settings,[key]:value};
+    if(key==='showToolbar' || key==='showYear'){
+      for(const view of this.views())view.player?.showPanels(this.settings);
+      this.persist();
+      return;
+    }
     if(key==='style'){
       this.persist();
       const current=this.views().find(v=>v.visible && v.player && v.seen===this.revision);
@@ -4068,6 +4124,8 @@ class BrainTimelapse extends Plugin {
       translateCommand(this.openCommand,'Open graph timelapse','Відкрити таймлапс графа');
       translateCommand(this.exportCommand,'Export timelapse as video','Експортувати таймлапс як відео');
       translateCommand(this.layoutCommand,'Recompute layout','Перерахувати розташування');
+      translateCommand(this.toolbarCommand,'Toggle toolbar','Показати або сховати панель інструментів');
+      translateCommand(this.yearCommand,'Toggle year and counts','Показати або сховати рік і лічильники');
       label(this.ribbon,this.tr('Open graph timelapse','Відкрити таймлапс графа'));
     }
     if(key==='groupBy'){this.positions={};this.flatPositions={};this.motion={};}

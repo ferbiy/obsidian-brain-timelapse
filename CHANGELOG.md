@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.1
+
+- Potential is the default when no style is saved. Existing vaults keep their saved style, including Classic.
+- Made folder and tag names smaller and gave the legend its own scrolling area between the year and playback controls.
+- Added **View panels** in the upper right, settings and commands to show or hide the toolbar and the year with its counters. Both choices persist independently of video export options.
+
 ## 0.4.0
 
 - Increased the default gap between groups by about 37% on the synthetic vault, reduced the base node radius by 21% and made links 1.7× thicker with softer opacity.
