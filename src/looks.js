@@ -1,4 +1,4 @@
-// Display choices never enter the graph hash, position cache or playback timeline.
+// The same group palette and timeline are shared across layouts.
 function styleNames(tr) {
   return {
     classic:tr('Classic','Класичний'),
@@ -50,18 +50,16 @@ function displayGroups(groups,style,root){
 function drawingSurface(canvas,style,frame,scene) {
   const c=canvas.getContext('2d',{alpha:false});
   const doc=canvas.ownerDocument;
-  const ink=style==='ink',flat=style==='flat',stars=style==='constellation',wow=style==='wow';
+  const ink=style==='ink',stars=style==='constellation',wow=style==='wow';
   let paper,background,stroke,line,opacity,high;
   const sprites=new Map();
   function resize(quality){
     high=quality==='high';
     const dark=doc.body.classList.contains('theme-dark');
-    const css=doc.defaultView.getComputedStyle(canvas);
-    const token=(name,fallback)=>css.getPropertyValue(name).trim()||fallback;
-    background=ink?(dark?'#222422':'#f6f0e2'):flat?token('--background-primary',dark?'#1e1e1e':'#f9f9fb'):'#050b19';
+    background=ink?(dark?'#222422':'#f6f0e2'):'#050b19';
     stroke=ink?(dark?'#e1d6bd':'#39342e'):'#d2eaff';
-    line=flat?token('--graph-line',token('--text-muted',dark?'#aeafbc':'#656675')):stroke;
-    opacity=ink?.30:flat?(token('--graph-line','')?.55:.32):stars?.29:wow?.31:.2;
+    line=stroke;
+    opacity=ink?.30:stars?.29:wow?.31:.2;
     paper=doc.createElement('canvas');
     const w=paper.width=canvas.width,h=paper.height=canvas.height;
     const ctx=paper.getContext('2d');
@@ -85,7 +83,7 @@ function drawingSurface(canvas,style,frame,scene) {
         ctx.moveTo(x,y);ctx.lineTo(x+rand()*5-2.5,y+rand()*3-1.5);
       }
       ctx.stroke();
-    }else if(!flat){
+    }else{
       const sky=ctx.createRadialGradient(w*.56,h*.45,0,w*.56,h*.45,w*.72);
       sky.addColorStop(0,stars?'#101b38':'#10223a');sky.addColorStop(1,'#020613');
       ctx.fillStyle=sky;ctx.fillRect(0,0,w,h);
@@ -113,7 +111,7 @@ function drawingSurface(canvas,style,frame,scene) {
     const pts=Array.from({length:frame.count},(_,i)=>project(i));
     const simplify=!high || frame.count>3500;
     c.lineCap=ink?'round':'butt';
-    c.lineWidth=ink?.84:flat?1.12:stars?.65:wow?1.35:1;
+    c.lineWidth=ink?.84:stars?.65:wow?1.35:1;
     c.strokeStyle=line;
     for(let i=0;i<frame.links;i++){
       const [a,b]=edges[i],p=pts[a],q=pts[b];
@@ -121,7 +119,7 @@ function drawingSurface(canvas,style,frame,scene) {
       const active=selection<0||events[b].category===selection||events[a].category===selection;
       const age=frame.t-events[b].t;
       c.globalAlpha=opacity*(active?1:.08)*(events[b].ring?.48:1)*clamp(age*4);
-      if(!flat && !ink)c.strokeStyle=events[b].hex;
+      if(!ink)c.strokeStyle=events[b].hex;
       c.beginPath();c.moveTo(p[0],p[1]);
       if(wow){
         c.quadraticCurveTo((p[0]+q[0])*.5+14,(p[1]+q[1])*.5-23,q[0],q[1]);
@@ -137,7 +135,7 @@ function drawingSurface(canvas,style,frame,scene) {
       const [x,y,r]=pts[i],n=events[i];
       const active=selection<0||n.category===selection;
       c.globalAlpha=active?1:.12;
-      if(!ink && !flat && !stars && !simplify && !n.approx)c.drawImage(glow(n.hex),x-6*r,y-6*r,r*12,r*12);
+      if(!ink && !stars && !simplify && !n.approx)c.drawImage(glow(n.hex),x-6*r,y-6*r,r*12,r*12);
       c.fillStyle=n.approx?background:n.hex;
       c.strokeStyle=n.approx?n.hex:ink?stroke:background;
       c.lineWidth=n.approx?Math.max(1.4,r*.34):ink?.95:1.05;
@@ -147,7 +145,7 @@ function drawingSurface(canvas,style,frame,scene) {
         c.ellipse(x,y,r*(1+.075*Math.sin(a)),r*.92,a,0,Math.PI*2);
       }else c.arc(x,y,r,0,Math.PI*2);
       c.fill();
-      if(n.approx || ink || flat)c.stroke();
+      if(n.approx || ink)c.stroke();
       if(ink && !simplify && !n.approx && n.degree>5){
         c.beginPath();c.arc(x+.17*r,y-.14*r,r*1.24,n.phase,n.phase+4.4);c.stroke();
       }

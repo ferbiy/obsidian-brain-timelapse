@@ -175,6 +175,7 @@ class BrainTimelapse extends Plugin {
     if(!Number.isInteger(this.settings.duration)||this.settings.duration<1||this.settings.duration>3600)this.settings.duration=60;
     if(!this.settings.colors || typeof this.settings.colors!=='object')this.settings.colors={};
     this.positions=data.positions && typeof data.positions==='object'?data.positions:{};
+    this.flatPositions=data.flatPositions && typeof data.flatPositions==='object'?data.flatPositions:{};
     this.memo=new WeakMap();
     this.tr=translator(this.settings);
     if(!Object.hasOwn(styleNames(this.tr),this.settings.style))this.settings.style=DEFAULTS.style;
@@ -208,11 +209,11 @@ class BrainTimelapse extends Plugin {
       this.registerEvent(vault.on('create',refresh));
       this.registerEvent(metadataCache.on('changed',refresh));
       this.registerEvent(vault.on('rename',(file,oldPath)=>{
-        if(changePaths(this.positions,oldPath,file.path))this.persist();
+        this.updatePaths(oldPath,file.path);
         refresh(file);
       }));
       this.registerEvent(vault.on('delete',file=>{
-        if(changePaths(this.positions,file.path,null))this.persist();
+        this.updatePaths(file.path,null);
         refresh(file);
       }));
       // A retained view can belong to a previous module instance after a reload.
@@ -222,6 +223,10 @@ class BrainTimelapse extends Plugin {
       this.ready=true;
       this.refresh();
     });
+  }
+  updatePaths(oldPath,newPath){
+    const changed=changePaths(this.positions,oldPath,newPath);
+    if(changePaths(this.flatPositions,oldPath,newPath) || changed)this.persist();
   }
   views(){
     return this.app.workspace.getLeavesOfType(VIEW_TYPE).map(leaf=>leaf.view)
@@ -240,9 +245,13 @@ class BrainTimelapse extends Plugin {
     const before=this.tr;
     this.settings={...this.settings,[key]:value};
     if(key==='style'){
-      // Reuse the already indexed graph. No vault scan, worker or layout change.
-      for(const view of this.views())if(view.player)view.show(view.player.graph);
       this.persist();
+      const current=this.views().find(v=>v.visible && v.player && v.seen===this.revision);
+      // Reuse the indexed graph when it is current. A hidden tab may still
+      // hold coordinates from the other layout, so let it catch up on show.
+      if(!current || this.job || this.timer){this.refresh();return;}
+      this.revision++;
+      void this.rebuild(current.player.graph);
       return;
     }
     if(key==='colors'){
@@ -263,7 +272,7 @@ class BrainTimelapse extends Plugin {
       translateCommand(this.layoutCommand,'Recompute layout','Перерахувати розташування');
       label(this.ribbon,this.tr('Open graph timelapse','Відкрити таймлапс графа'));
     }
-    if(key==='groupBy')this.positions={};
+    if(key==='groupBy'){this.positions={};this.flatPositions={};}
     this.persist();
     this.refresh();
   }
@@ -275,7 +284,7 @@ class BrainTimelapse extends Plugin {
     try {
       while(this.dirty){
         this.dirty=false;
-        await this.saveData({settings:this.settings,positions:this.positions});
+        await this.saveData({settings:this.settings,positions:this.positions,flatPositions:this.flatPositions});
       }
     } catch {
       new Notice(this.tr('Could not save timelapse data.','Не вдалося зберегти дані таймлапсу.'));
@@ -319,28 +328,30 @@ class BrainTimelapse extends Plugin {
     if(complete)this.resolved=true;
     return complete;
   }
-  async rebuild(){
+  async rebuild(indexed){
     if(this.closed || !this.ready || !this.views().some(v=>v.visible))return;
     const job=this.job=new AbortController();
     const signal=job.signal;
     try {
       if(!this.metadataReady())return;
-      const graph=await readGraph(this.app,this.settings,this.memo,()=>signal.aborted);
+      const graph=indexed?{...indexed,nodes:indexed.nodes.map(n=>({...n}))}:
+        await readGraph(this.app,this.settings,this.memo,()=>signal.aborted);
       if(!graph || signal.aborted)return;
       const hash=graphHash(graph,this.settings);
       const views=this.views().filter(v=>v.visible);
       if(!views.length)return;
       if(this.full)this.layoutVersion++;
-      const fingerprint=hash+'/'+this.layoutVersion;
+      const flat=this.settings.style==='flat',cache=flat?'flatPositions':'positions';
+      const fingerprint=hash+'/'+this.layoutVersion+'/'+this.settings.style;
       if(views.every(v=>v.fingerprint===fingerprint)){
         for(const view of views)view.seen=this.revision;
         return;
       }
-      const positions=await layoutJob(graph,this.full?{}:this.positions,signal);
+      const positions=await layoutJob(graph,this.full?{}:this[cache],signal,flat);
       if(!positions || signal.aborted)return;
       this.full=false;
-      if(positions!==this.positions){
-        this.positions=positions;
+      if(positions!==this[cache]){
+        this[cache]=positions;
         this.persist();
       }
       for(const n of graph.nodes)n.p=positions[n.path];

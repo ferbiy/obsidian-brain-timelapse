@@ -8,17 +8,19 @@ All screenshots show invented data in an offline Chromium test host. The plugin 
 
 ## Choose a style
 
-Use the **Style** menu in the tab or **Settings → Brain timelapse**. Switching styles keeps the current time, playback state and highlighted group. All five use the same saved positions and timeline. The choice is saved for the vault.
+Use the **Style** menu in the tab or **Settings → Brain timelapse**. Switching styles keeps the current time, playback state and highlighted group. All five use the same timeline. Flat computes and saves its own 2D positions on first use. The other four styles share a 3D layout. The choice is saved for the vault.
 
 | Style | Appearance | Early | Mid-growth | Final |
 | --- | --- | --- | --- | --- |
 | **Classic** (default) | Soft points of light, thin links and a slow orbit | [8s](docs/styles/classic-1.png) | [30s](docs/styles/classic-2.png) | [60s](docs/styles/classic-3.png) |
-| **Flat** | A stationary 2D graph in your Obsidian theme | [8s](docs/styles/flat-1.png) | [30s](docs/styles/flat-2.png) | [60s](docs/styles/flat-3.png) |
+| **Flat** | Separated 2D clusters in your Obsidian theme | [8s](docs/styles/flat-v2-1.png) | [30s](docs/styles/flat-v2-2.png) | [60s](docs/styles/flat-v2-3.png) |
 | **Constellation** | Crisp stars and hairline links against a deep night sky | [8s](docs/styles/constellation-1.png) | [30s](docs/styles/constellation-2.png) | [60s](docs/styles/constellation-3.png) |
 | **Ink** | Muted colors and fine pen strokes on light or dark paper | [8s](docs/styles/ink-1.png) | [30s](docs/styles/ink-2.png) | [60s](docs/styles/ink-3.png) |
 | **Wow** | Glowing fibers, light pulses and a sweeping camera | [8s](docs/styles/wow-1.png) | [30s](docs/styles/wow-2.png) | [60s](docs/styles/wow-3.png) |
 
 [![Five graph styles at three moments in the same synthetic vault](docs/styles/sheet.jpg)](docs/styles/sheet.jpg)
+
+In Flat, hover a note or a group in the legend to trace its links. New links briefly take on the arriving note’s color. As the graph grows, links fade so the groups stay readable. [Compare the two Flat layouts](docs/styles/flat-before-after.jpg) or [see Flat in dark mode](docs/styles/flat-v2-dark.png).
 
 ## Install
 
@@ -44,7 +46,7 @@ The first layout waits for Obsidian’s metadata and link index. The tab opens p
 - Hover a point to see the note title. Click to open it. Drag to pan in Flat and Ink, then use **Center** to fit the graph again. In the three orbiting styles, drag to rotate, use **Cinematic** to hold the camera still or **Reset view** to resume the orbit.
 - Select a group in the legend to highlight it and its links. Select it again to clear the highlight. Group totals cover the whole vault. The top counters follow playback.
 - Use the quality menu for this tab. **Auto** starts large graphs in low quality and reduces detail if playback slows. Flat and Ink use Canvas 2D. The three orbiting styles use WebGL2, fall back to simpler Canvas 2D rendering when needed and switch back when the WebGL context returns.
-- Visible graphs update during playback. Hidden tabs pause and catch up when shown. New notes start near existing linked neighbours when possible. **Recompute layout** rebuilds positions from scratch, useful after big changes to folders or links.
+- Visible graphs update during playback. Hidden tabs pause and catch up when shown. New notes start near existing linked neighbours when possible. **Recompute layout** rebuilds the active layout from scratch, useful after big changes to folders or links.
 
 ![Free orbit with the Observatory folder highlighted on synthetic data](docs/screenshots/orbit.png)
 
@@ -65,11 +67,11 @@ Hollow points mark the two approximate sources. Exact here means the plugin foun
 
 Open **Settings → Brain timelapse** to change the language (English by default, Ukrainian or automatic from the app language), duration (60 seconds by default, 1–3,600 seconds), quality, date properties, excluded folders and group colors. Separate properties and exclusions with commas. Folder names match at any depth, ignoring case. Paths with slashes are relative to the vault root. The defaults exclude `_templates` and `templates`.
 
-Groups use top-level folders, with root files in `(root)`. Switch to the first tag reported by Obsidian to group by tag, with a separate group for untagged files. Changing the grouping resets the layout. Moving a note to another group recalculates its position. Second-level folders create smaller clusters. A group with at least 15% of the notes and fewer than 0.3 distinct incident links per note sits on an outer spiral. An internal link counts once for this calculation.
+Groups use top-level folders, with root files in `(root)`. Switch to the first tag reported by Obsidian to group by tag, with a separate group for untagged files. Changing the grouping resets the layout. Moving a note to another group recalculates its position. In the 3D layout, second-level folders create smaller clusters. A group with at least 15% of the notes and fewer than 0.3 distinct incident links per note sits on an outer spiral, or in an outer ring in Flat. An internal link counts once for this calculation.
 
 ## Privacy
 
-Processing stays local. The plugin makes no network requests and has no telemetry, ads, accounts, payment, remote assets, audio or self-updater. It reads Markdown files and metadata through Obsidian and never edits notes. It saves settings and positions keyed by vault-relative file paths in its own plugin data. Each position includes the group name (folder or tag) and spiral membership. **Paths can contain note titles.** Treat that data as private when syncing or sharing configuration. Note bodies and link lists are never saved in the cache. To clear all saved settings and positions, disable the plugin and remove only its `data.json`.
+Processing stays local. The plugin makes no network requests and has no telemetry, ads, accounts, payment, remote assets, audio or self-updater. It reads Markdown files and metadata through Obsidian and never edits notes. It saves settings and positions keyed by vault-relative file paths in its own plugin data. Each position includes the group name (folder or tag) and whether it belongs to the outer ring. Flat also stores the reserved radius and group anchor. **Paths can contain note titles.** Treat that data as private when syncing or sharing configuration. Note bodies and link lists are never saved in the cache. To clear all saved settings and positions, disable the plugin and remove only its `data.json`.
 
 ## Development
 
@@ -84,7 +86,7 @@ node tests/smoke.cjs
 
 The build also writes the three release assets to `release/0.1.0/`. The generator creates disposable `test-vault`, `test-vault-tiny` and `test-vault-empty` folders with the plugin enabled. Rerunning overwrites generated examples and their plugin configuration. Keep personal notes out of those folders.
 
-With an existing Playwright installation and its Chromium browser, run the offline tests below. The first refreshes the three Classic screenshots. The second compares the same graph across all five styles and rebuilds the stills and labelled sheet in `docs/styles/`.
+With an existing Playwright installation and its Chromium browser, run the offline tests below. The first refreshes the three Classic screenshots. The second compares the same graph across all five styles and rebuilds the stills and labelled sheets in `docs/styles/`. Use `node tests/styles.cjs --flat` to refresh only the new Flat images and the before/after sheet. The original `flat-1.png` through `flat-3.png` are the fixed baseline.
 
 ```sh
 export PLAYWRIGHT_PATH=/path/to/node_modules/playwright

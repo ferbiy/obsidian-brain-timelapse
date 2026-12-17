@@ -125,6 +125,10 @@ function createPlayer(root, graph, settings, openNote, previous={}, changeStyle)
       element(b,'i','dot').style.setProperty('--bt-dot',g.color);
       element(b,'span',null,name);
       element(b,'small',null,g.size);
+      if(scene.hoverGroup){
+        b.onpointerenter=()=>scene.hoverGroup(i);
+        b.onpointerleave=()=>scene.hoverGroup(-1);
+      }
       b.onclick=()=>{
         selected=selected===i?-1:i;
         scene.select(selected);
@@ -144,7 +148,10 @@ function createPlayer(root, graph, settings, openNote, previous={}, changeStyle)
     heading.setAttribute('aria-expanded',String(!value));
   }
   collapse(root.clientWidth<=640 || root.clientHeight<440);
-  heading.onclick=()=>collapse(!legend.classList.contains('bt-collapsed'));
+  heading.onclick=()=>{
+    collapse(!legend.classList.contains('bt-collapsed'));
+    if(style==='flat')resize();
+  };
   const tip=element(root,'div','tooltip');
   tip.hidden=true;
   const controls=element(root,'div','controls');
@@ -191,6 +198,7 @@ function createPlayer(root, graph, settings, openNote, previous={}, changeStyle)
   markTrack();
   function showHit() {
     const hit=hover && scene.pick(...hover);
+    scene.hoverNode?.(hit);
     tip.hidden=!hit;
     canvas.classList.toggle('bt-hit',!!hit);
     if(!hit)return;
@@ -200,17 +208,20 @@ function createPlayer(root, graph, settings, openNote, previous={}, changeStyle)
   }
 
   const fmt=new Intl.NumberFormat(tr('en','uk'));
-  function draw() {
-    if(!visible || disposed)return;
-    const frame=scene.paint(time);
+  function showDate(){
     const m=graph.months.findLast(x=>x.t<=time);
     year.textContent=m.year;
     month.textContent=months[m.index];
+  }
+  function draw() {
+    if(!visible || disposed)return;
+    const frame=scene.paint(time);
+    showDate();
     notes.textContent=fmt.format(frame.count);
     links.textContent=fmt.format(frame.links);
     slider.value=String(time/60*duration);
     elapsed.textContent=formatTime(time/60*duration);
-    slider.setAttribute('aria-valuetext',month.textContent+' '+m.year);
+    slider.setAttribute('aria-valuetext',month.textContent+' '+year.textContent);
     track.style.setProperty('--bt-progress',time/60*100+'%');
     if(hover)showHit();
   }
@@ -278,13 +289,17 @@ function createPlayer(root, graph, settings, openNote, previous={}, changeStyle)
   };
   canvas.onwheel=e=>{
     e.preventDefault();
-    scene.orbit(0,0,e.deltaY*(e.deltaMode===1?18:1));cameraMode(true);draw();
+    scene.orbit(0,0,e.deltaY*(e.deltaMode===1?18:1),e.offsetX,e.offsetY);cameraMode(true);draw();
   };
   function setVisible(show) {
     if(disposed || show===visible)return;
     visible=show;
     play(playing);
-    if(show)resize();
+    if(show){
+      // Measure the populated date panel before fitting Flat.
+      if(style==='flat')showDate();
+      resize();
+    }
   }
   function resize(){
     if(!disposed && visible){scene.resize(quality);markTrack();draw();}
@@ -330,7 +345,7 @@ function createPlayer(root, graph, settings, openNote, previous={}, changeStyle)
   }
   function themeKey(){
     const css=win.getComputedStyle(canvas);
-    return [doc.body.classList.contains('theme-dark'),...['--background-primary','--graph-node','--graph-line','--text-muted']
+    return [doc.body.classList.contains('theme-dark'),...['--background-primary','--graph-node','--graph-line','--graph-node-focused','--bt-accent','--text-muted']
       .map(token=>css.getPropertyValue(token))].join('/');
   }
   let theme=planar?themeKey():null;

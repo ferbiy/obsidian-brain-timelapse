@@ -1,5 +1,6 @@
 // Adapted from the supplied WebGL2 scene. Every instance owns its canvas and GPU state.
 function makeScene(canvas, graph, quality, style, force2D=false) {
+  if(style==='flat')return makeFlatScene(canvas,graph,quality);
   const planar=planarStyle(style),stars=style==='constellation',quiet=style!=='wow';
   let panX=0,panY=0;
   let edges,events,poses,colors;
@@ -86,10 +87,10 @@ function makeScene(canvas, graph, quality, style, force2D=false) {
     }
     return [(x0+x1)/2,(y0+y1)/2,max(near+1.05,(x1-x0)/(2*sx),(y1-y0)/(2*sy))];
   }
-  // Flat and Ink project the same saved coordinates onto a stationary plane.
+  // Ink projects the saved 3D coordinates onto a stationary plane.
   // Panning and zooming never change the projection or introduce perspective.
   function planarCamera(){
-    const r=basis(style==='ink'?[.16,.64,.04]:[-.09,.55,-.03]);
+    const r=basis([.16,.64,.04]);
     if(!track.has('plane')){
       let left=Infinity,right=-Infinity,bottom=Infinity,top=-Infinity;
       for(const n of events){

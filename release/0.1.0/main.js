@@ -175,6 +175,213 @@ function graphHash({nodes,edges},settings){
   return hash>>>0;
 }
 
+// src/flat-layout.js
+// The solver and the renderer use the same units for positions and disc radii.
+function flatRadius(n){
+  return n.ring ? 2.45+.35*Math.sqrt(Math.min(8,n.degree)) : 3.05+.68*Math.sqrt(Math.min(18,n.degree));
+}
+
+// [x, y, reserved radius, ring, group, anchor x, anchor y]. Each pair
+// has 23% extra clearance, so a small degree change can use that space.
+function validFlatPosition(p,n){
+  return Array.isArray(p) && p.length===7 && p[3]===+n.ring && p[4]===n.group &&
+    p[2]*1.23>=flatRadius(n) && p[2]<=6 && [0,1,2,5,6].every(i=>Number.isFinite(p[i]) && Math.abs(p[i])<1e7);
+}
+
+function* flatLayoutSteps({nodes,edges,positions}){
+  const {sin,cos,sqrt,hypot,max,min,PI}=Math;
+  const golden=PI*(3-sqrt(5)),tau=PI*2;
+  const groups=new Map(),ring=[],result={};
+  let work=0;
+  const points=[];
+  for(const [i,n] of nodes.entries()){
+    if(++work%512===0)yield;
+    const saved=positions[n.path],fixed=validFlatPosition(saved,n);
+    const p={i,fixed,r:fixed?saved[2]:flatRadius(n),near:[],x:0,y:0};
+    points.push(p);
+    if(n.ring){
+      if(fixed){p.x=saved[0];p.y=saved[1];}
+      ring.push(p);
+      continue;
+    }
+    if(!groups.has(n.group))groups.set(n.group,{name:n.group,items:[],area:0,x:0,y:0,fixed:false});
+    const group=groups.get(n.group);
+    if(fixed){
+      group.fixed=true;
+      group.x=saved[5];group.y=saved[6];
+      p.x=saved[0]-group.x;p.y=saved[1]-group.y;
+    }
+    group.items.push(p);
+    group.area+=p.r*p.r;
+  }
+  for(const [a,b] of edges){
+    if(++work%1024===0)yield;
+    if(nodes[a].group!==nodes[b].group || nodes[a].ring)continue;
+    if(!points[a].fixed)points[a].near.push(points[b]);
+    if(!points[b].fixed)points[b].near.push(points[a]);
+  }
+
+  // Local spatial index. The largest possible pair of padded radii fits in one cell.
+  const cells=new Map(),step=18;
+  const key=(x,y)=>x*2000000+y;
+  function add(p){
+    const id=key(Math.floor(p.x/step),Math.floor(p.y/step));
+    if(!cells.has(id))cells.set(id,[]);
+    cells.get(id).push(p);
+  }
+  function nearby(p,repel){
+    const u=Math.floor(p.x/step),v=Math.floor(p.y/step);
+    for(let x=u-1;x<=u+1;x++)for(let y=v-1;y<=v+1;y++){
+      const list=cells.get(key(x,y));
+      if(!list)continue;
+      for(const q of list){
+        if(p===q)continue;
+        const dx=p.x-q.x,dy=p.y-q.y,d2=dx*dx+dy*dy;
+        const gap=(p.r+q.r)*(repel?1.5:1.23);
+        if(d2>=gap*gap)continue;
+        if(!repel)return true;
+        const d=sqrt(d2)||.001,f=(gap/d-1)*.34;
+        p.dx+=dx*f;p.dy+=dy*f;
+      }
+    }
+    return false;
+  }
+  // Hard collision pass after relaxation. Only new discs search for an open spot.
+  function* settle(p){
+    const x=p.x,y=p.y;
+    for(let k=1;nearby(p,false);k++){
+      if(k%128===0)yield;
+      const d=.65*p.r*sqrt(k),a=(k+p.i)*golden;
+      p.x=x+d*cos(a);p.y=y+d*sin(a);
+    }
+    add(p);
+  }
+  const clusters=[...groups.values()];
+  for(const g of clusters){
+    const moving=g.items.filter(p=>!p.fixed);
+    g.changed=!!moving.length;
+    const radius=1.85*sqrt(g.area);
+    for(const [i,p] of moving.entries()){
+      const a=golden*i+g.items.length*.43;
+      const d=radius*sqrt((i*.41421356+.31)%1);
+      p.x=d*cos(a);p.y=d*sin(a);
+      if(g.fixed){
+        const neighbors=p.near.filter(q=>q.fixed);
+        if(neighbors.length){
+          p.x=.08*p.x+neighbors.reduce((s,q)=>s+q.x,0)/neighbors.length;
+          p.y=.08*p.y+neighbors.reduce((s,q)=>s+q.y,0)/neighbors.length;
+        }
+      }
+    }
+    // Same-group springs shorten local paths. Independent anchor wells keep
+    // cross-group links from pulling whole clusters through one another.
+    const iterations=!moving.length?0:g.fixed?16:32;
+    for(let t=0;t<iterations;t++){
+      cells.clear();
+      for(const p of g.items)add(p);
+      for(const p of moving){
+        if(++work%128===0)yield;
+        const d=hypot(p.x,p.y)||1;
+        const pull=.003+max(0,1-radius/d)*.38;
+        p.dx=-p.x*pull;p.dy=-p.y*pull;
+        const stiffness=.041/max(1,p.near.length);
+        for(const q of p.near){
+          const dx=q.x-p.x,dy=q.y-p.y;
+          const f=stiffness*(1-2.8*(p.r+q.r)/(hypot(dx,dy)||1));
+          p.dx+=dx*f;p.dy+=dy*f;
+        }
+        nearby(p,true);
+      }
+      for(const p of moving){
+        const k=min(1,5/(hypot(p.dx,p.dy)||1));
+        p.x+=p.dx*k;p.y+=p.dy*k;
+      }
+    }
+    cells.clear();
+    for(const p of g.items)if(p.fixed)add(p);
+    for(const p of moving){
+      if(++work%128===0)yield;
+      yield* settle(p);
+    }
+    g.r=0;
+    for(const p of g.items)g.r=max(g.r,hypot(p.x,p.y)+p.r);
+  }
+
+  // Pack measured cluster envelopes into a landscape shape. Keep cached
+  // anchors unless growth actually closes the gap to another cluster.
+  clusters.sort((a,b)=>b.fixed-a.fixed || a.changed-b.changed || b.r-a.r || (a.name<b.name?-1:1));
+  const placed=[];
+  function clear(x,y,r){
+    for(const g of placed)if((x-g.x)**2+(y-g.y)**2 < (g.r+r+max(6,.17*min(g.r,r)))**2)return false;
+    return true;
+  }
+  // A shelf bounds placement cost for vaults with thousands of distinct tags.
+  const width=sqrt(clusters.reduce((s,g)=>s+(g.r*2.35+9)**2,0)*1.6);
+  let rowX=-width/2,rowY=0,rowHeight=0;
+  for(const g of clusters){
+    if(++work%64===0)yield;
+    if(g.fixed && (!g.changed || clear(g.x,g.y,g.r))){
+      rowY=max(rowY,g.y+g.r+9);
+    }else if(clusters.length>64){
+      const size=g.r*2.35+9;
+      if(rowX+size>width/2){rowX=-width/2;rowY+=rowHeight;rowHeight=0;}
+      g.x=rowX+size/2;g.y=rowY+size/2;
+      rowX+=size;rowHeight=max(rowHeight,size);
+    }else{
+      let best=Infinity;
+      for(const h of placed){
+        const d=g.r+h.r+max(10,.33*min(g.r,h.r));
+        for(let k=0;k<48;k++){
+          const a=tau*k/48+.085;
+          const x=h.x+d*cos(a),y=h.y+d*sin(a);
+          const score=(x/1.57)**2+y*y;
+          if(score<best && clear(x,y,g.r)){g.x=x;g.y=y;best=score;}
+        }
+      }
+    }
+    placed.push(g);
+  }
+  let x0=Infinity,y0=Infinity,x1=-Infinity,y1=-Infinity;
+  for(const g of clusters)for(const p of g.items){
+    const x=g.x+p.x,y=g.y+p.y;
+    result[nodes[p.i].path]=[x,y,p.r,0,g.name,g.x,g.y];
+    x0=min(x0,x);y0=min(y0,y);x1=max(x1,x);y1=max(y1,y);
+  }
+  if(!ring.length)return result;
+
+  // Sparse groups occupy an elliptical band outside the actual core. A
+  // low-discrepancy angle spreads even the earliest arrivals around the band.
+  const cx=clusters.length?(x0+x1)/2:0,cy=clusters.length?(y0+y1)/2:0;
+  const aspect=1.58;
+  const distance=(x,y)=>hypot((x-cx)/aspect,y-cy);
+  let outer=0;
+  for(const g of clusters)for(const p of g.items)outer=max(outer,distance(p.x+g.x,p.y+g.y)+p.r);
+  const inner=outer+max(16,outer*.105);
+  const band=max(16,sqrt(inner*inner+ring.length*16)-inner,outer*.145);
+  cells.clear();
+  for(const p of ring){
+    if(p.fixed && distance(p.x,p.y)>outer+max(9,outer*.05))add(p);
+    else p.fixed=false;
+  }
+  for(const [i,p] of ring.entries()){
+    if(++work%128===0)yield;
+    if(!p.fixed){
+      const a=i*golden;
+      const d=sqrt(inner*inner+((inner+band)**2-inner*inner)*((i*.41421356+.31)%1));
+      p.x=cx+aspect*d*cos(a);p.y=cy+d*sin(a);
+      // Search along and then outside the band, never into the core.
+      for(let k=1;nearby(p,false);k++){
+        if(k%128===0)yield;
+        const b=a+k*golden,r=d+k*.18;
+        p.x=cx+aspect*r*cos(b);p.y=cy+r*sin(b);
+      }
+      add(p);
+    }
+    result[nodes[p.i].path]=[p.x,p.y,p.r,1,nodes[p.i].group,0,0];
+  }
+  return result;
+}
+
 // src/layout.js
 // Positions are [x, y, z, ring, group]. Older records lack group identity.
 function validPosition(p,n) {
@@ -184,7 +391,8 @@ function validPosition(p,n) {
 
 // Both execution paths drive this deterministic generator. Yield inside the hot
 // loops so even one iteration of a large graph can span several UI turns.
-function* layoutSteps({nodes, edges, positions}) {
+function* layoutSteps({nodes, edges, positions, flat}) {
+  if(flat)return yield* flatLayoutSteps({nodes,edges,positions});
   const tau = 2*Math.PI;
   let seed = 93751;
   function rand() { seed = (Math.imul(seed,1664525)+1013904223)>>>0; return seed/4294967296; }
@@ -351,15 +559,16 @@ function solveInChunks(input,signal) {
   });
 }
 
-async function layoutJob(graph, positions, signal) {
+async function layoutJob(graph, positions, signal, flat=false) {
   const {nodes,edges}=graph;
   if(signal.aborted)return null;
-  if(Object.keys(positions).length===nodes.length && nodes.every(n=>validPosition(positions[n.path],n)))return positions;
+  const valid=flat?validFlatPosition:validPosition;
+  if(Object.keys(positions).length===nodes.length && nodes.every(n=>valid(positions[n.path],n)))return positions;
   if(!nodes.length)return {};
-  const input={nodes:nodes.map(({path,group,sub,degree,ring})=>({path,group,sub,degree,ring})),edges,positions};
+  const input={nodes:nodes.map(({path,group,sub,degree,ring})=>({path,group,sub,degree,ring})),edges,positions,flat};
   let url,worker,cancel;
   try {
-    const code=[validPosition,layoutSteps,solveLayout].join('\n')+
+    const code=[validPosition,flatRadius,validFlatPosition,flatLayoutSteps,layoutSteps,solveLayout].join('\n')+
       '\nself.onmessage = e => self.postMessage(solveLayout(e.data))';
     url=URL.createObjectURL(new Blob([code],{type:'text/javascript'}));
     worker=new Worker(url);
@@ -883,7 +1092,7 @@ void main(){
 }`;
 
 // src/looks.js
-// Display choices never enter the graph hash, position cache or playback timeline.
+// The same group palette and timeline are shared across layouts.
 function styleNames(tr) {
   return {
     classic:tr('Classic','Класичний'),
@@ -935,18 +1144,16 @@ function displayGroups(groups,style,root){
 function drawingSurface(canvas,style,frame,scene) {
   const c=canvas.getContext('2d',{alpha:false});
   const doc=canvas.ownerDocument;
-  const ink=style==='ink',flat=style==='flat',stars=style==='constellation',wow=style==='wow';
+  const ink=style==='ink',stars=style==='constellation',wow=style==='wow';
   let paper,background,stroke,line,opacity,high;
   const sprites=new Map();
   function resize(quality){
     high=quality==='high';
     const dark=doc.body.classList.contains('theme-dark');
-    const css=doc.defaultView.getComputedStyle(canvas);
-    const token=(name,fallback)=>css.getPropertyValue(name).trim()||fallback;
-    background=ink?(dark?'#222422':'#f6f0e2'):flat?token('--background-primary',dark?'#1e1e1e':'#f9f9fb'):'#050b19';
+    background=ink?(dark?'#222422':'#f6f0e2'):'#050b19';
     stroke=ink?(dark?'#e1d6bd':'#39342e'):'#d2eaff';
-    line=flat?token('--graph-line',token('--text-muted',dark?'#aeafbc':'#656675')):stroke;
-    opacity=ink?.30:flat?(token('--graph-line','')?.55:.32):stars?.29:wow?.31:.2;
+    line=stroke;
+    opacity=ink?.30:stars?.29:wow?.31:.2;
     paper=doc.createElement('canvas');
     const w=paper.width=canvas.width,h=paper.height=canvas.height;
     const ctx=paper.getContext('2d');
@@ -970,7 +1177,7 @@ function drawingSurface(canvas,style,frame,scene) {
         ctx.moveTo(x,y);ctx.lineTo(x+rand()*5-2.5,y+rand()*3-1.5);
       }
       ctx.stroke();
-    }else if(!flat){
+    }else{
       const sky=ctx.createRadialGradient(w*.56,h*.45,0,w*.56,h*.45,w*.72);
       sky.addColorStop(0,stars?'#101b38':'#10223a');sky.addColorStop(1,'#020613');
       ctx.fillStyle=sky;ctx.fillRect(0,0,w,h);
@@ -998,7 +1205,7 @@ function drawingSurface(canvas,style,frame,scene) {
     const pts=Array.from({length:frame.count},(_,i)=>project(i));
     const simplify=!high || frame.count>3500;
     c.lineCap=ink?'round':'butt';
-    c.lineWidth=ink?.84:flat?1.12:stars?.65:wow?1.35:1;
+    c.lineWidth=ink?.84:stars?.65:wow?1.35:1;
     c.strokeStyle=line;
     for(let i=0;i<frame.links;i++){
       const [a,b]=edges[i],p=pts[a],q=pts[b];
@@ -1006,7 +1213,7 @@ function drawingSurface(canvas,style,frame,scene) {
       const active=selection<0||events[b].category===selection||events[a].category===selection;
       const age=frame.t-events[b].t;
       c.globalAlpha=opacity*(active?1:.08)*(events[b].ring?.48:1)*clamp(age*4);
-      if(!flat && !ink)c.strokeStyle=events[b].hex;
+      if(!ink)c.strokeStyle=events[b].hex;
       c.beginPath();c.moveTo(p[0],p[1]);
       if(wow){
         c.quadraticCurveTo((p[0]+q[0])*.5+14,(p[1]+q[1])*.5-23,q[0],q[1]);
@@ -1022,7 +1229,7 @@ function drawingSurface(canvas,style,frame,scene) {
       const [x,y,r]=pts[i],n=events[i];
       const active=selection<0||n.category===selection;
       c.globalAlpha=active?1:.12;
-      if(!ink && !flat && !stars && !simplify && !n.approx)c.drawImage(glow(n.hex),x-6*r,y-6*r,r*12,r*12);
+      if(!ink && !stars && !simplify && !n.approx)c.drawImage(glow(n.hex),x-6*r,y-6*r,r*12,r*12);
       c.fillStyle=n.approx?background:n.hex;
       c.strokeStyle=n.approx?n.hex:ink?stroke:background;
       c.lineWidth=n.approx?Math.max(1.4,r*.34):ink?.95:1.05;
@@ -1032,7 +1239,7 @@ function drawingSurface(canvas,style,frame,scene) {
         c.ellipse(x,y,r*(1+.075*Math.sin(a)),r*.92,a,0,Math.PI*2);
       }else c.arc(x,y,r,0,Math.PI*2);
       c.fill();
-      if(n.approx || ink || flat)c.stroke();
+      if(n.approx || ink)c.stroke();
       if(ink && !simplify && !n.approx && n.degree>5){
         c.beginPath();c.arc(x+.17*r,y-.14*r,r*1.24,n.phase,n.phase+4.4);c.stroke();
       }
@@ -1046,9 +1253,171 @@ function drawingSurface(canvas,style,frame,scene) {
   return {mode:'Canvas 2D',paint,resize,recolor(){sprites.clear();},release(){sprites.clear();paper=null;}};
 }
 
+// src/flat.js
+// Orthographic canvas. Births grow in place so the solver's clearances hold
+// throughout playback. Render, picking and fit share CSS-pixel coordinates.
+function makeFlatScene(canvas,graph,quality){
+  const c=canvas.getContext('2d',{alpha:false}),root=canvas.parentElement;
+  const win=canvas.ownerDocument.defaultView;
+  const frame={t:0,count:0,links:0};
+  let nodes,edges,groups,bounds,rect,fit,scale,ox,oy,background,line,accent;
+  let panX=0,panY=0,zoom=1,selection=-1,hoverGroup=-1,hoverNode=-1;
+  function refreshTheme(){
+    const css=win.getComputedStyle(canvas);
+    const token=(name,fallback)=>css.getPropertyValue(name).trim()||fallback;
+    background=token('--bt-panel','#f9f9fb');
+    line=token('--graph-line',token('--bt-muted','#656675'));
+    accent=token('--graph-node-focused',token('--bt-accent','#7055cd'));
+  }
+  function resize(next){
+    const w=canvas.clientWidth||800,h=canvas.clientHeight||600;
+    const density=Math.min(win.devicePixelRatio||1,next==='high'?2:1,2880/Math.max(w,h));
+    const width=Math.round(w*density),height=Math.round(h*density);
+    if(canvas.width!==width || canvas.height!==height){
+      canvas.width=width;canvas.height=height;
+    }
+    c.setTransform(width/w,0,0,height/h,0,0);
+    const box=canvas.getBoundingClientRect();
+    const area=cls=>root.querySelector('.bt-'+cls)?.getBoundingClientRect();
+    const legend=area('legend'),info=area('info'),tools=area('tools'),controls=area('controls');
+    const margin=Math.max(9,Math.min(w,h)*.022);
+    const left=Math.max(legend?.right||0,info?.right||0)-box.left+margin;
+    const top=(tools?.bottom||box.top)-box.top+margin;
+    const right=w-margin*1.6,bottom=(controls?.top||box.top+h)-box.top-margin;
+    // In a narrow split, place the diagram below the date and above the
+    // collapsed legend. Keep the legend column clear whenever it expands.
+    rect={left,top,right,bottom};
+    if(w<=640 && root.querySelector('.bt-legend.bt-collapsed')){
+      rect.left=margin;rect.top=Math.max(top,(info?.bottom||0)-box.top+margin);
+      rect.bottom=Math.min(bottom,(legend?.top||box.top+h)-box.top-margin);
+    }
+    rect.w=Math.max(1,rect.right-rect.left);rect.h=Math.max(1,rect.bottom-rect.top);
+    fit=Math.min(rect.w/Math.max(1,bounds.width),rect.h/Math.max(1,bounds.height),3);
+  }
+  function setGraph(next){
+    const indices=new Map(next.groups.map((g,i)=>[g.name,i]));
+    groups=next.groups;
+    let left=Infinity,top=Infinity,right=-Infinity,bottom=-Infinity;
+    nodes=next.nodes.map((n,i)=>{
+      const [x,y]=n.p,r=flatRadius(n)*(n.ring?.94:.81);
+      left=Math.min(left,x-r);top=Math.min(top,y-r);
+      right=Math.max(right,x+r);bottom=Math.max(bottom,y+r);
+      return {i,x,y,r,t:n.t,approx:n.approx,group:indices.get(n.group),title:n.title,path:n.path};
+    });
+    bounds={x:(left+right)/2,y:(top+bottom)/2,width:right-left,height:bottom-top};
+    edges=next.edges;
+    hoverNode=hoverGroup=-1;
+    resize(quality);
+  }
+  function project(){
+    scale=fit/zoom;
+    ox=rect.left+rect.w/2+panX-bounds.x*scale;
+    oy=rect.top+rect.h/2+panY-bounds.y*scale;
+    for(let i=0;i<frame.count;i++){
+      const n=nodes[i];
+      n.px=ox+n.x*scale;n.py=oy+n.y*scale;
+      n.size=Math.min(13,n.r*scale)*(.42+.58*clamp((frame.t-n.t)*5));
+    }
+  }
+  function pick(x,y){
+    if(x<rect.left || x>rect.right || y<rect.top || y>rect.bottom)return null;
+    let best=Infinity,hit=null;
+    for(let i=0;i<frame.count;i++){
+      const n=nodes[i],d=(n.px-x)**2+(n.py-y)**2;
+      if(d<best && d<Math.max(5,n.size)**2){best=d;hit=n;}
+    }
+    return hit;
+  }
+  function draw(){
+    c.fillStyle=background;
+    c.fillRect(0,0,canvas.clientWidth,canvas.clientHeight);
+    c.save();
+    c.beginPath();c.rect(rect.left,rect.top,rect.w,rect.h);c.clip();
+    const focus=hoverNode>=0 && hoverNode<frame.count?nodes[hoverNode]:null;
+    const group=hoverGroup>=0?hoverGroup:selection;
+    const filtered=!!focus || group>=0;
+    const density=Math.min(1,Math.sqrt(1000/Math.max(1,frame.links)));
+    const neighbors=new Set();
+    // Batch quiet links by kind. A single stroke also bounds opacity where
+    // many nearly coincident links would otherwise build up a grey patch.
+    const local=new win.Path2D(),cross=new win.Path2D(),lit=new win.Path2D();
+    for(let i=0;i<frame.links;i++){
+      const [a,b]=edges[i],p=nodes[a],q=nodes[b];
+      const related=focus?(a===focus.i || b===focus.i):group>=0 && (p.group===group || q.group===group);
+      if(related){neighbors.add(a);neighbors.add(b);}
+      const age=frame.t-q.t;
+      if(!filtered && age<.64){
+        c.strokeStyle=groups[q.group].color;
+        c.lineWidth=1.2;
+        c.globalAlpha=(.1+.5*(1-age/.64)**2)*Math.sqrt(density);
+        c.beginPath();c.moveTo(p.px,p.py);c.lineTo(q.px,q.py);c.stroke();
+      }else{
+        const path=related?lit:p.group===q.group?local:cross;
+        path.moveTo(p.px,p.py);path.lineTo(q.px,q.py);
+      }
+    }
+    c.strokeStyle=line;
+    c.lineWidth=.68;
+    c.globalAlpha=.135*density*(filtered?.19:1);c.stroke(cross);
+    c.lineWidth=.83;
+    c.globalAlpha=.32*density*(filtered?.19:1);c.stroke(local);
+    if(filtered){
+      c.strokeStyle=focus?accent:groups[group].color;
+      c.globalAlpha=focus?.94:.54;c.lineWidth=focus?1.65:1.04;c.stroke(lit);
+    }
+    for(let i=0;i<frame.count;i++){
+      const n=nodes[i],r=n.size,x=n.px,y=n.py;
+      if(x+r<rect.left || y+r<rect.top || x-r>rect.right || y-r>rect.bottom)continue;
+      const color=groups[n.group].color;
+      c.globalAlpha=!filtered || n===focus || (!focus && n.group===group)?1:neighbors.has(i)?.78:.15;
+      c.beginPath();c.arc(x,y,r,0,Math.PI*2);
+      c.fillStyle=color;c.fill();
+      if(n.approx){
+        c.beginPath();c.arc(x,y,r*.58,0,Math.PI*2);c.fillStyle=background;c.fill();
+      }
+    }
+    if(focus){
+      c.globalAlpha=1;c.lineWidth=1.6;c.strokeStyle=accent;
+      c.beginPath();c.arc(focus.px,focus.py,focus.size+2.6,0,Math.PI*2);c.stroke();
+    }
+    c.restore();
+  }
+  function paint(time){
+    frame.t=time;
+    let count=0,links=0;
+    while(count<nodes.length && nodes[count].t<=time)count++;
+    while(links<edges.length && edges[links][1]<count)links++;
+    frame.count=count;frame.links=links;
+    project();draw();
+    return frame;
+  }
+  refreshTheme();
+  setGraph(graph);
+  return {
+    mode:'Canvas 2D',paint,pick,setGraph,refreshTheme,
+    resize(next){quality=next;resize(next);},
+    setColors(next){groups=next;},
+    select(i){selection=i;},
+    hoverNode(hit){const i=hit?.i??-1;if(i!==hoverNode){hoverNode=i;draw();}},
+    hoverGroup(i){if(i!==hoverGroup){hoverGroup=i;draw();}},
+    orbit(dx,dy,wheel=0,x,y){
+      panX+=dx;panY+=dy;
+      if(!wheel)return;
+      // Keep the point under the cursor stationary during wheel zoom.
+      const next=clamp(zoom*Math.exp(clamp(wheel*.0012,-.5,.5)),.04,4);
+      const u=x===undefined?0:x-rect.left-rect.w/2,v=y===undefined?0:y-rect.top-rect.h/2;
+      panX=u+(panX-u)*zoom/next;panY=v+(panY-v)*zoom/next;zoom=next;
+    },
+    reset(){panX=panY=0;zoom=1;},
+    screenPoint(i){const n=nodes[i];return [n.px,n.py,n.size];},
+    dispose(){canvas.width=canvas.height=1;}
+  };
+}
+
 // src/renderer.js
 // Adapted from the supplied WebGL2 scene. Every instance owns its canvas and GPU state.
 function makeScene(canvas, graph, quality, style, force2D=false) {
+  if(style==='flat')return makeFlatScene(canvas,graph,quality);
   const planar=planarStyle(style),stars=style==='constellation',quiet=style!=='wow';
   let panX=0,panY=0;
   let edges,events,poses,colors;
@@ -1135,10 +1504,10 @@ function makeScene(canvas, graph, quality, style, force2D=false) {
     }
     return [(x0+x1)/2,(y0+y1)/2,max(near+1.05,(x1-x0)/(2*sx),(y1-y0)/(2*sy))];
   }
-  // Flat and Ink project the same saved coordinates onto a stationary plane.
+  // Ink projects the saved 3D coordinates onto a stationary plane.
   // Panning and zooming never change the projection or introduce perspective.
   function planarCamera(){
-    const r=basis(style==='ink'?[.16,.64,.04]:[-.09,.55,-.03]);
+    const r=basis([.16,.64,.04]);
     if(!track.has('plane')){
       let left=Infinity,right=-Infinity,bottom=Infinity,top=-Infinity;
       for(const n of events){
@@ -1701,6 +2070,10 @@ function createPlayer(root, graph, settings, openNote, previous={}, changeStyle)
       element(b,'i','dot').style.setProperty('--bt-dot',g.color);
       element(b,'span',null,name);
       element(b,'small',null,g.size);
+      if(scene.hoverGroup){
+        b.onpointerenter=()=>scene.hoverGroup(i);
+        b.onpointerleave=()=>scene.hoverGroup(-1);
+      }
       b.onclick=()=>{
         selected=selected===i?-1:i;
         scene.select(selected);
@@ -1720,7 +2093,10 @@ function createPlayer(root, graph, settings, openNote, previous={}, changeStyle)
     heading.setAttribute('aria-expanded',String(!value));
   }
   collapse(root.clientWidth<=640 || root.clientHeight<440);
-  heading.onclick=()=>collapse(!legend.classList.contains('bt-collapsed'));
+  heading.onclick=()=>{
+    collapse(!legend.classList.contains('bt-collapsed'));
+    if(style==='flat')resize();
+  };
   const tip=element(root,'div','tooltip');
   tip.hidden=true;
   const controls=element(root,'div','controls');
@@ -1767,6 +2143,7 @@ function createPlayer(root, graph, settings, openNote, previous={}, changeStyle)
   markTrack();
   function showHit() {
     const hit=hover && scene.pick(...hover);
+    scene.hoverNode?.(hit);
     tip.hidden=!hit;
     canvas.classList.toggle('bt-hit',!!hit);
     if(!hit)return;
@@ -1776,17 +2153,20 @@ function createPlayer(root, graph, settings, openNote, previous={}, changeStyle)
   }
 
   const fmt=new Intl.NumberFormat(tr('en','uk'));
-  function draw() {
-    if(!visible || disposed)return;
-    const frame=scene.paint(time);
+  function showDate(){
     const m=graph.months.findLast(x=>x.t<=time);
     year.textContent=m.year;
     month.textContent=months[m.index];
+  }
+  function draw() {
+    if(!visible || disposed)return;
+    const frame=scene.paint(time);
+    showDate();
     notes.textContent=fmt.format(frame.count);
     links.textContent=fmt.format(frame.links);
     slider.value=String(time/60*duration);
     elapsed.textContent=formatTime(time/60*duration);
-    slider.setAttribute('aria-valuetext',month.textContent+' '+m.year);
+    slider.setAttribute('aria-valuetext',month.textContent+' '+year.textContent);
     track.style.setProperty('--bt-progress',time/60*100+'%');
     if(hover)showHit();
   }
@@ -1854,13 +2234,17 @@ function createPlayer(root, graph, settings, openNote, previous={}, changeStyle)
   };
   canvas.onwheel=e=>{
     e.preventDefault();
-    scene.orbit(0,0,e.deltaY*(e.deltaMode===1?18:1));cameraMode(true);draw();
+    scene.orbit(0,0,e.deltaY*(e.deltaMode===1?18:1),e.offsetX,e.offsetY);cameraMode(true);draw();
   };
   function setVisible(show) {
     if(disposed || show===visible)return;
     visible=show;
     play(playing);
-    if(show)resize();
+    if(show){
+      // Measure the populated date panel before fitting Flat.
+      if(style==='flat')showDate();
+      resize();
+    }
   }
   function resize(){
     if(!disposed && visible){scene.resize(quality);markTrack();draw();}
@@ -1906,7 +2290,7 @@ function createPlayer(root, graph, settings, openNote, previous={}, changeStyle)
   }
   function themeKey(){
     const css=win.getComputedStyle(canvas);
-    return [doc.body.classList.contains('theme-dark'),...['--background-primary','--graph-node','--graph-line','--text-muted']
+    return [doc.body.classList.contains('theme-dark'),...['--background-primary','--graph-node','--graph-line','--graph-node-focused','--bt-accent','--text-muted']
       .map(token=>css.getPropertyValue(token))].join('/');
   }
   let theme=planar?themeKey():null;
@@ -2120,6 +2504,7 @@ class BrainTimelapse extends Plugin {
     if(!Number.isInteger(this.settings.duration)||this.settings.duration<1||this.settings.duration>3600)this.settings.duration=60;
     if(!this.settings.colors || typeof this.settings.colors!=='object')this.settings.colors={};
     this.positions=data.positions && typeof data.positions==='object'?data.positions:{};
+    this.flatPositions=data.flatPositions && typeof data.flatPositions==='object'?data.flatPositions:{};
     this.memo=new WeakMap();
     this.tr=translator(this.settings);
     if(!Object.hasOwn(styleNames(this.tr),this.settings.style))this.settings.style=DEFAULTS.style;
@@ -2153,11 +2538,11 @@ class BrainTimelapse extends Plugin {
       this.registerEvent(vault.on('create',refresh));
       this.registerEvent(metadataCache.on('changed',refresh));
       this.registerEvent(vault.on('rename',(file,oldPath)=>{
-        if(changePaths(this.positions,oldPath,file.path))this.persist();
+        this.updatePaths(oldPath,file.path);
         refresh(file);
       }));
       this.registerEvent(vault.on('delete',file=>{
-        if(changePaths(this.positions,file.path,null))this.persist();
+        this.updatePaths(file.path,null);
         refresh(file);
       }));
       // A retained view can belong to a previous module instance after a reload.
@@ -2167,6 +2552,10 @@ class BrainTimelapse extends Plugin {
       this.ready=true;
       this.refresh();
     });
+  }
+  updatePaths(oldPath,newPath){
+    const changed=changePaths(this.positions,oldPath,newPath);
+    if(changePaths(this.flatPositions,oldPath,newPath) || changed)this.persist();
   }
   views(){
     return this.app.workspace.getLeavesOfType(VIEW_TYPE).map(leaf=>leaf.view)
@@ -2185,9 +2574,13 @@ class BrainTimelapse extends Plugin {
     const before=this.tr;
     this.settings={...this.settings,[key]:value};
     if(key==='style'){
-      // Reuse the already indexed graph. No vault scan, worker or layout change.
-      for(const view of this.views())if(view.player)view.show(view.player.graph);
       this.persist();
+      const current=this.views().find(v=>v.visible && v.player && v.seen===this.revision);
+      // Reuse the indexed graph when it is current. A hidden tab may still
+      // hold coordinates from the other layout, so let it catch up on show.
+      if(!current || this.job || this.timer){this.refresh();return;}
+      this.revision++;
+      void this.rebuild(current.player.graph);
       return;
     }
     if(key==='colors'){
@@ -2208,7 +2601,7 @@ class BrainTimelapse extends Plugin {
       translateCommand(this.layoutCommand,'Recompute layout','Перерахувати розташування');
       label(this.ribbon,this.tr('Open graph timelapse','Відкрити таймлапс графа'));
     }
-    if(key==='groupBy')this.positions={};
+    if(key==='groupBy'){this.positions={};this.flatPositions={};}
     this.persist();
     this.refresh();
   }
@@ -2220,7 +2613,7 @@ class BrainTimelapse extends Plugin {
     try {
       while(this.dirty){
         this.dirty=false;
-        await this.saveData({settings:this.settings,positions:this.positions});
+        await this.saveData({settings:this.settings,positions:this.positions,flatPositions:this.flatPositions});
       }
     } catch {
       new Notice(this.tr('Could not save timelapse data.','Не вдалося зберегти дані таймлапсу.'));
@@ -2264,28 +2657,30 @@ class BrainTimelapse extends Plugin {
     if(complete)this.resolved=true;
     return complete;
   }
-  async rebuild(){
+  async rebuild(indexed){
     if(this.closed || !this.ready || !this.views().some(v=>v.visible))return;
     const job=this.job=new AbortController();
     const signal=job.signal;
     try {
       if(!this.metadataReady())return;
-      const graph=await readGraph(this.app,this.settings,this.memo,()=>signal.aborted);
+      const graph=indexed?{...indexed,nodes:indexed.nodes.map(n=>({...n}))}:
+        await readGraph(this.app,this.settings,this.memo,()=>signal.aborted);
       if(!graph || signal.aborted)return;
       const hash=graphHash(graph,this.settings);
       const views=this.views().filter(v=>v.visible);
       if(!views.length)return;
       if(this.full)this.layoutVersion++;
-      const fingerprint=hash+'/'+this.layoutVersion;
+      const flat=this.settings.style==='flat',cache=flat?'flatPositions':'positions';
+      const fingerprint=hash+'/'+this.layoutVersion+'/'+this.settings.style;
       if(views.every(v=>v.fingerprint===fingerprint)){
         for(const view of views)view.seen=this.revision;
         return;
       }
-      const positions=await layoutJob(graph,this.full?{}:this.positions,signal);
+      const positions=await layoutJob(graph,this.full?{}:this[cache],signal,flat);
       if(!positions || signal.aborted)return;
       this.full=false;
-      if(positions!==this.positions){
-        this.positions=positions;
+      if(positions!==this[cache]){
+        this[cache]=positions;
         this.persist();
       }
       for(const n of graph.nodes)n.p=positions[n.path];

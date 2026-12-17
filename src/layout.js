@@ -6,7 +6,8 @@ function validPosition(p,n) {
 
 // Both execution paths drive this deterministic generator. Yield inside the hot
 // loops so even one iteration of a large graph can span several UI turns.
-function* layoutSteps({nodes, edges, positions}) {
+function* layoutSteps({nodes, edges, positions, flat}) {
+  if(flat)return yield* flatLayoutSteps({nodes,edges,positions});
   const tau = 2*Math.PI;
   let seed = 93751;
   function rand() { seed = (Math.imul(seed,1664525)+1013904223)>>>0; return seed/4294967296; }
@@ -173,15 +174,16 @@ function solveInChunks(input,signal) {
   });
 }
 
-async function layoutJob(graph, positions, signal) {
+async function layoutJob(graph, positions, signal, flat=false) {
   const {nodes,edges}=graph;
   if(signal.aborted)return null;
-  if(Object.keys(positions).length===nodes.length && nodes.every(n=>validPosition(positions[n.path],n)))return positions;
+  const valid=flat?validFlatPosition:validPosition;
+  if(Object.keys(positions).length===nodes.length && nodes.every(n=>valid(positions[n.path],n)))return positions;
   if(!nodes.length)return {};
-  const input={nodes:nodes.map(({path,group,sub,degree,ring})=>({path,group,sub,degree,ring})),edges,positions};
+  const input={nodes:nodes.map(({path,group,sub,degree,ring})=>({path,group,sub,degree,ring})),edges,positions,flat};
   let url,worker,cancel;
   try {
-    const code=[validPosition,layoutSteps,solveLayout].join('\n')+
+    const code=[validPosition,flatRadius,validFlatPosition,flatLayoutSteps,layoutSteps,solveLayout].join('\n')+
       '\nself.onmessage = e => self.postMessage(solveLayout(e.data))';
     url=URL.createObjectURL(new Blob([code],{type:'text/javascript'}));
     worker=new Worker(url);

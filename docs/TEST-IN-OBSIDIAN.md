@@ -21,6 +21,8 @@ Run on Obsidian desktop 1.5.0 and a current version. Record the app and installe
 2. Try play, pause, slider, legend, hover and opening a note in each style. Pan and center Flat and Ink. Rotate and reset the three orbiting views. Scroll to zoom in all five.
 3. Switch light and dark themes while paused. Check Flat against the theme background and graph colors, and Ink for dark strokes on light paper or pale strokes on dark paper. Check that a custom group color stays selected in every style.
 4. Change **Style** in plugin settings while playing. Check that playback continues, the tab selector updates and reopening the vault remembers the choice.
+5. In Flat, verify a visible gap between clusters and a clear outer ring. Check that the diagram fits beside the legend and above the controls after centering and resizing. Hover a note, then a group in the legend. Related links should stand out and unrelated notes should dim. Move away to restore the previous selection. Check that new links briefly brighten and fade.
+6. Switch between Classic and Flat after adding a linked note. Verify that both `positions` and `flatPositions` in plugin data catch up on use, that a rename or deletion affects both, and that reopening Flat reuses its positions.
 
 ## Live changes and dates
 

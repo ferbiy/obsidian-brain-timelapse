@@ -3,8 +3,8 @@ const assert=require('node:assert/strict');
 const api=require('./obsidian.cjs')();
 const fixtures=require('./fixtures.cjs');
 const source=fs.readFileSync('main.js','utf8');
-const {DEFAULTS,findDate,readGraph,solveLayout,changePaths,palette,layoutJob,BrainTimelapse,appLanguage}=new Function('module','require',
-  source+'\nreturn {DEFAULTS,findDate,readGraph,solveLayout,changePaths,palette,layoutJob,BrainTimelapse,appLanguage};')({},id=>{
+const {DEFAULTS,findDate,readGraph,solveLayout,changePaths,palette,layoutJob,BrainTimelapse,appLanguage,flatRadius}=new Function('module','require',
+  source+'\nreturn {DEFAULTS,findDate,readGraph,solveLayout,changePaths,palette,layoutJob,BrainTimelapse,appLanguage,flatRadius};')({},id=>{
     assert.equal(id,'obsidian');return api;
   });
 const today='2026-03-02';
@@ -53,6 +53,59 @@ async function cacheTests(){
   assert.equal((await run(nodes,legacy))['A/1.md'][4],'A');
 }
 
+function checkDiscs(nodes,positions){
+  const cells=new Map();
+  for(const n of nodes){
+    const [x,y,,ring,group]=positions[n.path],r=flatRadius(n);
+    assert.ok(Number.isFinite(x) && Number.isFinite(y));
+    assert.equal(ring,+n.ring);
+    assert.equal(group,n.group);
+    const a=Math.floor(x/16),b=Math.floor(y/16);
+    for(let i=a-1;i<=a+1;i++)for(let j=b-1;j<=b+1;j++){
+      for(const [u,v,s] of cells.get(i*100000+j)||[])assert.ok(Math.hypot(u-x,v-y)>=r+s);
+    }
+    const id=a*100000+b;
+    if(!cells.has(id))cells.set(id,[]);
+    cells.get(id).push([x,y,r]);
+  }
+}
+
+async function flatTests(graph){
+  const input={...graph,flat:true,positions:{}};
+  const positions=solveLayout(input);
+  checkDiscs(graph.nodes,positions);
+  assert.deepEqual(solveLayout(input),positions);
+  const signal=new AbortController().signal;
+  assert.equal(await layoutJob(graph,positions,signal,true),positions);
+  // The sparse band must lie entirely outside the core and its group discs.
+  const core=graph.nodes.filter(n=>!n.ring).map(n=>positions[n.path]);
+  const mid=i=>(Math.min(...core.map(p=>p[i]))+Math.max(...core.map(p=>p[i])))/2;
+  const x=mid(0),y=mid(1),d=p=>Math.hypot((p[0]-x)/1.58,p[1]-y);
+  const edge=Math.max(...core.map(p=>d(p)+p[2]));
+  for(const n of graph.nodes)if(n.ring)assert.ok(d(positions[n.path])-flatRadius(n)>edge);
+  const anchors=new Map();
+  for(const [u,v,r,,name,cx,cy] of core){
+    anchors.set(name,[cx,cy,Math.max(anchors.get(name)?.[2]||0,Math.hypot(u-cx,v-cy)+r)]);
+  }
+  for(const a of anchors.values())for(const b of anchors.values()){
+    if(a!==b)assert.ok(Math.hypot(a[0]-b[0],a[1]-b[1])>a[2]+b[2]);
+  }
+  const j=graph.nodes.findIndex(n=>!n.ring);
+  const parent=graph.nodes[j];
+  const next={...parent,path:parent.group+'/new.md',degree:1};
+  const nodes=[...graph.nodes,next];
+  nodes[j]={...parent,degree:parent.degree+1};
+  const edges=[...graph.edges,[j,nodes.length-1]];
+  const added=await layoutJob({nodes,edges},positions,signal,true);
+  checkDiscs(nodes,added);
+  for(const n of graph.nodes)assert.deepEqual(added[n.path],positions[n.path]);
+  const newGroup=graph.nodes.find(n=>n.group!==parent.group && !n.ring).group;
+  next.group=newGroup;
+  const moved=await layoutJob({nodes,edges},added,signal,true);
+  checkDiscs(nodes,moved);
+  assert.notDeepEqual(added[next.path].slice(0,2),moved[next.path].slice(0,2));
+}
+
 async function workerTests(){
   const original=global.Worker;
   const nodes=Array.from({length:420},(_,i)=>({path:i+'.md',group:'A',degree:0,ring:false}));
@@ -67,6 +120,7 @@ async function workerTests(){
     setTimeout(()=>{responsive=true;},0);
     assert.deepEqual(await pending,expected);
     assert.ok(responsive,'The main thread must yield during layout');
+    assert.deepEqual(await layoutJob(input,{},controller.signal,true),solveLayout({...input,flat:true}));
     const interrupted=layoutJob(input,{},controller.signal);
     setTimeout(()=>controller.abort(),0);
     assert.equal(await interrupted,null);
@@ -113,6 +167,7 @@ async function lifecycleTests(){
   assert.deepEqual(view.graph.edges,[[0,1]]);
   assert.equal(plugin.writes,1);
   assert.equal(plugin.saved.positions['One.md'][4],'(root)');
+  plugin.flatPositions=solveLayout({...view.graph,positions:{},flat:true});
   handlers.get('rename')({path:'image.png'},'old.png');
   handlers.get('delete')({path:'unused'});
   await rebuild();
@@ -123,11 +178,14 @@ async function lifecycleTests(){
   await Promise.resolve();
   assert.equal(plugin.writes,2);
   assert.ok(plugin.saved.positions['Renamed.md']);
+  assert.ok(plugin.saved.flatPositions['Renamed.md']);
+  assert.ok(!plugin.saved.flatPositions['One.md']);
   assert.ok(!plugin.saved.positions['One.md']);
   handlers.get('delete')(files[1]);
   await Promise.resolve();
   assert.equal(plugin.writes,3);
   assert.ok(!plugin.saved.positions['Two.md']);
+  assert.ok(!plugin.saved.flatPositions['Two.md']);
   assert.equal(plugin.timer,null);
   plugin.views=()=>[];
   plugin.cleanups.reverse().forEach(fn=>fn());
@@ -196,6 +254,7 @@ async function smoke(){
     const graph=await readGraph(host(fixture.files.map(f=>new api.TFile(f.path,f.body,f.meta)),fixture.resolvedLinks),DEFAULTS);
     assert.equal(graph.nodes.length,count);assert.equal(graph.edges.length,links);
     if(count===1500){
+      await flatTests(graph);
       assert.equal(graph.nodes.filter(n=>n.ring).length,360);
       assert.ok(graph.nodes.filter(n=>n.approx).length>100);
       assert.ok(graph.edges.filter(([,b])=>graph.nodes[b].date>='2025').length>2000);
@@ -214,6 +273,10 @@ async function smoke(){
     assert.ok(Object.values(positions).every(p=>p.slice(0,3).every(Number.isFinite) && typeof p[4]==='string'));
     assert.deepEqual(solveLayout({nodes,edges,positions}),positions);
     console.log(size,'notes',edges.length,'edges, full',Math.round(full-start),'ms, cached with assertion',Math.round(performance.now()-full),'ms');
+    const begin=performance.now();
+    const flat=solveLayout({flat:true,nodes,edges,positions:{}});
+    console.log(size,'Flat layout',Math.round(performance.now()-begin),'ms');
+    checkDiscs(nodes,flat);
   }
   console.log('Smoke checks passed');
 }

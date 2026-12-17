@@ -14,6 +14,34 @@ function stress(count) {
   return {files,resolvedLinks};
 }
 
+// Check the actual projected circles, including control margins and all
+// close pairs. A spatial hash keeps this inexpensive at 10,000 notes.
+async function checkFlat(page){
+  const result=await page.evaluate(()=>{
+    const box=cls=>document.querySelector('.bt-'+cls).getBoundingClientRect();
+    const avoid=['legend','info','controls','tools'].map(box);
+    const cells=new Map(),canvas=box('scene');
+    let overlaps=0,clipped=0,smallest=Infinity;
+    for(let i=0;i<view.player.graph.nodes.length;i++){
+      const [x,y,r]=view.player.scene.screenPoint(i);
+      if(!(r>0 && x-r>0 && x+r<canvas.width && y-r>0 && y+r<canvas.height) ||
+        avoid.some(b=>x+r>b.left && x-r<b.right && y+r>b.top && y-r<b.bottom))clipped++;
+      smallest=Math.min(smallest,r);
+      const a=Math.floor(x/32),b=Math.floor(y/32);
+      for(let j=a-1;j<=a+1;j++)for(let k=b-1;k<=b+1;k++){
+        for(const [u,v,s] of cells.get(j*10000+k)||[])if(Math.hypot(u-x,v-y)<r+s)overlaps++;
+      }
+      const id=a*10000+b;
+      if(!cells.has(id))cells.set(id,[]);
+      cells.get(id).push([x,y,r]);
+    }
+    return {overlaps,clipped,smallest};
+  });
+  console.log('Flat fit',result);
+  assert.equal(result.overlaps,0);
+  assert.equal(result.clipped,0);
+}
+
 async function run(browser,folder,count,fallback=false,compare=null) {
   const page=await browser.newPage({viewport:{width:1440,height:900},offline:true});
   const errors=[];
@@ -77,7 +105,7 @@ async function run(browser,folder,count,fallback=false,compare=null) {
       const s=document.querySelector('.bt-slider');s.value=seconds;s.dispatchEvent(new Event('input'));
     },seconds);
     if(compare){
-      await compare(page,seek);
+      await compare(page,seek,checkFlat);
       await page.evaluate(async()=>{await view.onClose();plugin.cleanups.reverse().forEach(fn=>fn());});
       assert.deepEqual(errors,[]);
       await page.close();
@@ -106,6 +134,15 @@ async function run(browser,folder,count,fallback=false,compare=null) {
       await seek(30);
       await seek(59);
       await page.evaluate(()=>document.querySelector('canvas').getContext('webgl2').finish());
+      await page.selectOption('.bt-style','flat');
+      await wait(()=>document.querySelector('.bt-view').dataset.style==='flat');
+      await seek(60);
+      await checkFlat(page);
+      assert.equal(await page.evaluate(()=>Object.keys(plugin.saved.flatPositions).length),count);
+      if(process.env.FLAT_PREVIEWS)await page.screenshot({path:process.env.FLAT_PREVIEWS+'/flat-'+count+'.png'});
+      await page.selectOption('.bt-style','classic');
+      await wait(()=>document.querySelector('.bt-view').dataset.style==='classic');
+      assert.equal(await page.evaluate(()=>window.workerResponses),2);
     }
     const [x,y]=await page.evaluate(()=>view.player.scene.screenPoint(0));
     await page.mouse.move(x,y);
@@ -197,6 +234,7 @@ async function run(browser,folder,count,fallback=false,compare=null) {
       if(fallback){
         for(const style of ['constellation','wow','flat','ink']){
           await page.selectOption('.bt-style',style);
+          await page.waitForFunction(style=>document.querySelector('.bt-view').dataset.style===style,style);
           await seek(60);
           assert.equal(await page.evaluate(()=>view.player.scene.mode),'Canvas 2D');
           assert.equal(await page.locator('.bt-quality').isDisabled(),['constellation','wow'].includes(style));
