@@ -10,6 +10,10 @@ vec3 noteColor(float id){
  int i=int(id);
  return texelFetch(pigments,ivec2(i%128,i/128),0).rgb;
 }
+float noteRadius(float id){
+ int i=int(id);
+ return texelFetch(pigments,ivec2(i%128,i/128),0).a;
+}
 uniform float selected;
 float matchTopic(float id){
   if(selected<0.)return 1.;
@@ -82,11 +86,8 @@ void main(){
  float z=max(.1,v.z),a=pos.w;
  float flare=exp(-a*4.)*(.46+.54*smoothstep(0.,.045,a));
  float surge=activeWave*pow(.5+.5*cos(length(pos.xyz)*8.5-time*4.8),6.);
- float r=info.y*1530./z;
- r*=mix(mix(1.,.70,late),mix(.84,.59,late),info.w);
- r*=1.+.06*sin(time*1.7+phase)+.32*surge+.1*beat+.84*flare;
- float coc=blur(z);
- r=clamp(r,info.z>.5?3.3:1.75,48.);
+ float r=max(.001,noteRadius(info.x));
+ float coc=min(.36,blur(z));
  float size=(r*3.1+coc*1.32)*2.;
  gl_PointSize=clamp(size*scale,3.,min(330.,res.y*.43));
  gl_Position=clip(project(v),v.z);
@@ -395,9 +396,7 @@ void main(){
   float depth=clamp(focus/z,.64,1.55);
   float pulse=exp(-pos.w*5.)*(.44+.56*smoothstep(0.,.04,pos.w));
   float crest=activeWave*pow(.5+.5*cos(length(pos.xyz)*8.-time*4.),6.);
-  float r=info.y*pow(5.3/max(.2,focus),.62)*pow(depth,1.12);
-  r*=mix(1.,.73,late)*(1.+.69*pulse+.10*crest);
-  r=clamp(r,info.z>.5?2.9:1.65,17.);
+  float r=noteRadius(info.x);
   float bright=(.89+.08*sin(time*1.6+phase))*(.63+.37*depth);
   bright*=mix(1.,mix(1.,.73,late),info.w);
   dye=noteColor(info.x)*matchTopic(info.x)*mix(bright,1.,stars);
@@ -463,7 +462,7 @@ void main(){
   float edge=1.-smoothstep(.0,1.,abs(flow.y));
   float flash=exp(-abs(flow.x)*11.);
   float lit=smoothstep(-.05,.10,flow.x);
-  vec3 color=mix(tint,tint.bgr*.18+tint*.54+vec3(.024,.043,.085)*flow.z,stars);
+  vec3 color=mix(tint,tint.bgr*.18+tint*.54+vec3(.005,.009,.014)*flow.z,stars);
   frag=vec4(color*edge*(lit+flash*mix(2.9,.45,stars)),0.);
 }`;
 const fogVS=`

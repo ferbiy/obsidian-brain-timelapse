@@ -3,8 +3,8 @@ const assert=require('node:assert/strict');
 const api=require('./obsidian.cjs')();
 const fixtures=require('./fixtures.cjs');
 const source=fs.readFileSync('main.js','utf8');
-const {DEFAULTS,findDate,readGraph,solveLayout,changePaths,palette,layoutJob,BrainTimelapse,appLanguage,flatRadius}=new Function('module','require',
-  source+'\nreturn {DEFAULTS,findDate,readGraph,solveLayout,changePaths,palette,layoutJob,BrainTimelapse,appLanguage,flatRadius};')({},id=>{
+const {DEFAULTS,findDate,readGraph,motionPlan,motionSteps,changePaths,palette,motionJob,BrainTimelapse,appLanguage,motionTrack}=new Function('module','require',
+  source+'\nreturn {DEFAULTS,findDate,readGraph,motionPlan,motionSteps,changePaths,palette,motionJob,BrainTimelapse,appLanguage,motionTrack};')({},id=>{
     assert.equal(id,'obsidian');return api;
   });
 const today='2026-03-02';
@@ -21,114 +21,65 @@ function host(files,resolvedLinks={}) {
   return {vault:{getMarkdownFiles:()=>files,cachedRead:async f=>f.body},metadataCache:{resolvedLinks,getFileCache:f=>f.meta}};
 }
 async function cacheTests(){
-  const nodes=Array.from({length:10},(_,i)=>({
-    path:(i<5?'A/':'B/')+i+'.md',group:i<5?'A':'B',sub:'',degree:1,ring:false
-  }));
-  const edges=[[0,1],[2,3],[4,5],[6,7],[8,9]];
-  const saved=solveLayout({nodes,edges,positions:{}});
-  const run=(nodes,positions)=>layoutJob({nodes,edges},positions,new AbortController().signal);
-  assert.equal(await run(nodes,saved),saved);
-  const old=nodes[0].path;
-  nodes[0].path='B/0.md';
-  nodes[0].group='B';
-  assert.equal(changePaths(saved,old,nodes[0].path),true);
-  const afterMove=await run(nodes,saved);
-  const position=afterMove['B/0.md'];
-  assert.equal(position[4],'B');
-  const distance=(a,b)=>Math.hypot(...a.slice(0,3).map((v,i)=>v-b[i]));
-  assert.ok(distance(position,saved['B/6.md'])<distance(position,saved['A/1.md']));
-  assert.deepEqual(afterMove['A/1.md'],saved['A/1.md']);
-  assert.deepEqual(afterMove['B/6.md'],saved['B/6.md']);
-  const files=nodes.map(n=>file(n.path,'',{date:'2020-01-01'},['#'+n.group]));
-  const links=Object.fromEntries(edges.map(([a,b])=>[files[a].path,{[files[b].path]:1}]));
-  const app=host(files,links);
-  const graph=()=>readGraph(app,{...DEFAULTS,groupBy:'tag'});
-  const tagged=await layoutJob(await graph(),{},new AbortController().signal);
-  files[0].meta.tags=['#A'];
-  const retagged=await layoutJob(await graph(),tagged,new AbortController().signal);
-  assert.equal(retagged['B/0.md'][4],'#A');
-  assert.notDeepEqual(retagged['B/0.md'].slice(0,3),tagged['B/0.md'].slice(0,3));
-  assert.deepEqual(retagged['B/6.md'],tagged['B/6.md']);
-  const legacy=Object.fromEntries(Object.entries(afterMove).map(([k,p])=>[k,p.slice(0,4)]));
-  assert.equal((await run(nodes,legacy))['A/1.md'][4],'A');
-}
-
-function checkDiscs(nodes,positions){
-  const cells=new Map();
-  for(const n of nodes){
-    const [x,y,,ring,group]=positions[n.path],r=flatRadius(n);
-    assert.ok(Number.isFinite(x) && Number.isFinite(y));
-    assert.equal(ring,+n.ring);
-    assert.equal(group,n.group);
-    const a=Math.floor(x/16),b=Math.floor(y/16);
-    for(let i=a-1;i<=a+1;i++)for(let j=b-1;j<=b+1;j++){
-      for(const [u,v,s] of cells.get(i*100000+j)||[])assert.ok(Math.hypot(u-x,v-y)>=r+s);
-    }
-    const id=a*100000+b;
-    if(!cells.has(id))cells.set(id,[]);
-    cells.get(id).push([x,y,r]);
-  }
-}
-
-async function flatTests(graph){
-  const input={...graph,flat:true,positions:{}};
-  const positions=solveLayout(input);
-  checkDiscs(graph.nodes,positions);
-  assert.deepEqual(solveLayout(input),positions);
+  const files=Array.from({length:10},(_,i)=>file((i<5?'A/':'B/')+i+'.md','',{date:'2020-01-01'},[i<5?'#A':'#B']));
+  const app=host(files);
+  for(const [i,f] of files.entries())app.metadataCache.resolvedLinks[f.path]={[files[(i+1)%10].path]:1};
   const signal=new AbortController().signal;
-  assert.equal(await layoutJob(graph,positions,signal,true),positions);
-  // The sparse band must lie entirely outside the core and its group discs.
-  const core=graph.nodes.filter(n=>!n.ring).map(n=>positions[n.path]);
-  const mid=i=>(Math.min(...core.map(p=>p[i]))+Math.max(...core.map(p=>p[i])))/2;
-  const x=mid(0),y=mid(1),d=p=>Math.hypot((p[0]-x)/1.58,p[1]-y);
-  const edge=Math.max(...core.map(p=>d(p)+p[2]));
-  for(const n of graph.nodes)if(n.ring)assert.ok(d(positions[n.path])-flatRadius(n)>edge);
-  const anchors=new Map();
-  for(const [u,v,r,,name,cx,cy] of core){
-    anchors.set(name,[cx,cy,Math.max(anchors.get(name)?.[2]||0,Math.hypot(u-cx,v-cy)+r)]);
+  for(const flat of [false,true]){
+    const graph=await readGraph(app,DEFAULTS);
+    const cold=await motionJob(graph,null,signal,flat);
+    const warm=await motionJob(graph,cold.cache,signal,flat);
+    assert.equal(warm.reused,cold.frames.length);
+    assert.equal(warm.cache,cold.cache);
+    assert.deepEqual(warm.frames,cold.frames);
+    graph.nodes[7].path='A/7.md';graph.nodes[7].group='A';
+    const moved=await motionJob(graph,cold.cache,signal,flat);
+    assert.ok(moved.reused>0 && moved.reused<cold.frames.length);
+    assert.deepEqual(moved.frames,(await motionJob(graph,null,signal,flat)).frames);
+    const last=moved.frames.at(-1).xyz;
+    const distance=(i,j)=>Math.hypot(...Array.from({length:flat?2:3},(_,k)=>
+      last[i*(flat?2:3)+k]-last[j*(flat?2:3)+k]));
+    assert.ok(distance(7,1)<distance(7,8));
+    const tagged=()=>readGraph(app,{...DEFAULTS,groupBy:'tag'});
+    const tags=await motionJob(await tagged(),null,signal,flat);
+    files[8].meta.tags=['#A'];
+    const retagged=await motionJob(await tagged(),tags.cache,signal,flat);
+    assert.ok(retagged.reused>0 && retagged.reused<tags.frames.length);
+    assert.notDeepEqual(retagged.frames.at(-1).xyz,tags.frames.at(-1).xyz);
+    files[8].meta.tags=['#B'];
   }
-  for(const a of anchors.values())for(const b of anchors.values()){
-    if(a!==b)assert.ok(Math.hypot(a[0]-b[0],a[1]-b[1])>a[2]+b[2]);
-  }
-  const j=graph.nodes.findIndex(n=>!n.ring);
-  const parent=graph.nodes[j];
-  const next={...parent,path:parent.group+'/new.md',degree:1};
-  const nodes=[...graph.nodes,next];
-  nodes[j]={...parent,degree:parent.degree+1};
-  const edges=[...graph.edges,[j,nodes.length-1]];
-  const added=await layoutJob({nodes,edges},positions,signal,true);
-  checkDiscs(nodes,added);
-  for(const n of graph.nodes)assert.deepEqual(added[n.path],positions[n.path]);
-  const newGroup=graph.nodes.find(n=>n.group!==parent.group && !n.ring).group;
-  next.group=newGroup;
-  const moved=await layoutJob({nodes,edges},added,signal,true);
-  checkDiscs(nodes,moved);
-  assert.notDeepEqual(added[next.path].slice(0,2),moved[next.path].slice(0,2));
 }
 
 async function workerTests(){
   const original=global.Worker;
-  const nodes=Array.from({length:420},(_,i)=>({path:i+'.md',group:'A',degree:0,ring:false}));
-  const input={nodes,edges:[],positions:{}};
-  const expected=solveLayout(input);
+  const nodes=Array.from({length:420},(_,i)=>({path:i+'.md',group:'A',date:'2020-01-01',t:i/8,degree:0,source:-1,ring:false}));
+  const input={nodes,edges:[]};
+  function solve(flat){
+    const steps=motionSteps({...input,flat,prefix:[],plan:motionPlan(nodes,[],flat)});
+    let s;
+    do{s=steps.next();}while(!s.done);
+    return s.value;
+  }
   let terminated=0;
   try {
     global.Worker=class {constructor(){throw Error('Blocked Blob worker');}};
-    const controller=new AbortController();
-    const pending=layoutJob(input,{},controller.signal);
+    const controller=new AbortController(),progress=[];
+    const pending=motionJob(input,null,controller.signal,false,n=>progress.push(n));
     let responsive=false;
     setTimeout(()=>{responsive=true;},0);
-    assert.deepEqual(await pending,expected);
+    const result=await pending;
     assert.ok(responsive,'The main thread must yield during layout');
-    assert.deepEqual(await layoutJob(input,{},controller.signal,true),solveLayout({...input,flat:true}));
-    const interrupted=layoutJob(input,{},controller.signal);
+    assert.equal(progress[0],0);assert.equal(progress.at(-1),1);
+    assert.deepEqual(result.cache,solve(false));
+    assert.deepEqual((await motionJob(input,null,controller.signal,true)).cache,solve(true));
+    const interrupted=motionJob(input,null,controller.signal,false);
     setTimeout(()=>controller.abort(),0);
     assert.equal(await interrupted,null);
     global.Worker=class {
       postMessage(){setTimeout(()=>this.onerror({message:'Execution failed'}),0);}
       terminate(){terminated++;}
     };
-    assert.deepEqual(await layoutJob(input,{},new AbortController().signal),expected);
+    assert.deepEqual((await motionJob(input,null,new AbortController().signal,false)).cache,result.cache);
     assert.equal(terminated,1);
   } finally {
     if(original===undefined)delete global.Worker;
@@ -167,7 +118,7 @@ async function lifecycleTests(){
   assert.deepEqual(view.graph.edges,[[0,1]]);
   assert.equal(plugin.writes,1);
   assert.equal(plugin.saved.positions['One.md'][4],'(root)');
-  plugin.flatPositions=solveLayout({...view.graph,positions:{},flat:true});
+  plugin.flatPositions=structuredClone(plugin.positions);
   handlers.get('rename')({path:'image.png'},'old.png');
   handlers.get('delete')({path:'unused'});
   await rebuild();
@@ -241,11 +192,7 @@ async function smoke(){
   const tagged=tags.nodes.find(n=>n.group==='#one');
   assert.equal(tagged.date,'2010-03-03');assert.equal(tagged.hex,'#ddeeff');
   assert.ok(tags.nodes.some(n=>n.group==='(untagged)'));
-  const cached=solveLayout({...g,positions:{}});
-  assert.deepEqual(cached,solveLayout({...g,positions:{}}));
-  const next=solveLayout({...g,nodes:[...g.nodes,{path:'new.md',group:'(root)',degree:1,ring:false}],edges:[...g.edges,[0,5]],positions:cached});
-  for(const key in cached)assert.deepEqual(next[key],cached[key]);
-  assert.ok(Math.hypot(...next['new.md'].slice(0,3).map((v,i)=>v-cached['20160101.md'][i]))<.35);
+  const next=Object.fromEntries(g.nodes.map(n=>[n.path,[1,2,3,+n.ring,n.group]]));
   changePaths(next,'A','D');
   assert.ok(next['D/a/2018_01_01.md']);assert.ok(!next['A/a/2018_01_01.md']);
   changePaths(next,'D',null);assert.ok(!next['D/a/2018_01_01.md']);
@@ -254,29 +201,27 @@ async function smoke(){
     const graph=await readGraph(host(fixture.files.map(f=>new api.TFile(f.path,f.body,f.meta)),fixture.resolvedLinks),DEFAULTS);
     assert.equal(graph.nodes.length,count);assert.equal(graph.edges.length,links);
     if(count===1500){
-      await flatTests(graph);
+
       assert.equal(graph.nodes.filter(n=>n.ring).length,360);
       assert.ok(graph.nodes.filter(n=>n.approx).length>100);
       assert.ok(graph.edges.filter(([,b])=>graph.nodes[b].date>='2025').length>2000);
     }
-    const positions=solveLayout({...graph,positions:{}});
-    assert.equal(Object.keys(positions).length,count);
-    assert.ok(Object.values(positions).every(p=>p.slice(0,3).every(Number.isFinite) && typeof p[4]==='string'));
-    assert.deepEqual(solveLayout({...graph,positions}),positions);
-  }
-  for(const size of [2000,10000]){
-    const nodes=Array.from({length:size},(_,i)=>({path:i+'.md',group:String(i%8),sub:String(i%17),degree:4,ring:false}));
-    const edges=nodes.flatMap((_,i)=>[[i,(i+8)%size],[i,(i+29)%size]]);
-    const start=performance.now();
-    const positions=solveLayout({nodes,edges,positions:{}});
-    const full=performance.now();
-    assert.ok(Object.values(positions).every(p=>p.slice(0,3).every(Number.isFinite) && typeof p[4]==='string'));
-    assert.deepEqual(solveLayout({nodes,edges,positions}),positions);
-    console.log(size,'notes',edges.length,'edges, full',Math.round(full-start),'ms, cached with assertion',Math.round(performance.now()-full),'ms');
-    const begin=performance.now();
-    const flat=solveLayout({flat:true,nodes,edges,positions:{}});
-    console.log(size,'Flat layout',Math.round(performance.now()-begin),'ms');
-    checkDiscs(nodes,flat);
+    for(const flat of [false,true]){
+      const signal=new AbortController().signal;
+      const result=await motionJob(graph,null,signal,flat);
+      assert.equal(result.frames.at(-1)?.count||0,count);
+      if(!count)continue;
+      const sample=motionTrack({...graph,frames:result.frames},flat?2:3);
+      assert.ok(sample(60,count).coords.every(Number.isFinite));
+      assert.ok(result.frames.every((f,i)=>!i || f.t>result.frames[i-1].t));
+      if(count===1500){
+        const nodes=[...graph.nodes,{...graph.nodes.at(-1),path:'added.md',t:57.999,source:1}];
+        const edges=[...graph.edges,[1,count]];
+        const added=await motionJob({nodes,edges},result.cache,signal,flat);
+        assert.equal(added.reused,result.frames.length-5);
+        assert.deepEqual(added.frames.slice(0,added.reused),result.frames.slice(0,added.reused));
+      }
+    }
   }
   console.log('Smoke checks passed');
 }

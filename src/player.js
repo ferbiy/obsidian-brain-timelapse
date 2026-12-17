@@ -253,7 +253,13 @@ function createPlayer(root, graph, settings, openNote, previous={}, changeStyle)
     if(!playing && time>=60){time=0;reset();}
     play(!playing);draw();
   };
-  slider.oninput=()=>{play(false);time=clamp(+slider.value/duration)*60;draw();};
+  function seek(seconds){
+    if(!Number.isFinite(seconds))return;
+    play(false);
+    time=clamp(seconds/duration)*60;
+    draw();
+  }
+  slider.oninput=()=>seek(+slider.value);
   camera.onclick=()=>{
     if(planar || camera.classList.contains('bt-free'))reset();
     else {scene.orbit(0,0);cameraMode(true);}
@@ -360,7 +366,7 @@ function createPlayer(root, graph, settings, openNote, previous={}, changeStyle)
   const themeObserver=planar?new win.MutationObserver(refreshTheme):null;
   themeObserver?.observe(doc.body,{attributes:true,attributeFilter:['class','style']});
   themeObserver?.observe(doc.documentElement,{attributes:true,attributeFilter:['class','style']});
-  const player={scene,close,setGraph,recolor,setVisible,resize,refreshTheme,get graph(){return graph;},
+  const player={scene,close,seek,setGraph,recolor,setVisible,resize,refreshTheme,get graph(){return graph;},
     state:()=>({time,playing,choice,visible,highlighted:graph.groups[selected]?.name})};
   function contextLost(e){
     e.preventDefault();

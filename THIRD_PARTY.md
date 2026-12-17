@@ -6,4 +6,4 @@ Classic adapts the supplied point and link effects directly to WebGL2. The skies
 
 Obsidian supplies its own API and icons at runtime. Neither Obsidian nor an icon package is redistributed. Typography uses the host interface font and system fallbacks. Screenshot fixtures use simple geometric test icons drawn in the mock host.
 
-The build and fixture generator use Node built-ins. Browser tests use an independently installed Playwright and Chromium. Their source and binaries are outside this distribution. All screenshots and fixture content come from the synthetic examples.
+The build and fixture generator use Node built-ins. Browser tests use an independently installed Playwright and Chromium. A local FFmpeg installation encodes the synthetic demo videos and GIF. These tools’ source and binaries are outside this distribution. All screenshots and fixture content come from the synthetic examples.

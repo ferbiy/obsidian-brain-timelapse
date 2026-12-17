@@ -220,3 +220,11 @@
   .bt-view .bt-tools { flex-direction: column; align-items: flex-end; }
   .bt-tools .bt-style { max-width: 38cqw; }
 }
+
+.bt-view .bt-progress {
+  position: absolute; z-index: 3; left: 50%; top: 57%; transform: translate(-50%,-50%);
+  display: flex; align-items: center; gap: 12px; padding: 8px 14px;
+  color: var(--bt-ink); background: var(--bt-panel); border: 1px solid var(--bt-line);
+  border-radius: 12px; font-size: 13px; white-space: nowrap; pointer-events: none;
+}
+.bt-progress progress { width: min(22cqw,160px); accent-color: var(--bt-accent); }

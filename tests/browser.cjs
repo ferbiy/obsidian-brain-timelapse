@@ -68,7 +68,7 @@ async function run(browser,folder,count,fallback=false,compare=null) {
     window.Worker=class extends NativeWorker {
       constructor(...args){
         super(...args);
-        this.addEventListener('message',()=>window.workerResponses++);
+        this.addEventListener('message',e=>{if(typeof e.data.progress==='number')window.progressEvents=(window.progressEvents||0)+1;else window.workerResponses++;});
       }
     };
     if(fallback){

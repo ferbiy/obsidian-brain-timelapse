@@ -175,365 +175,9 @@ function graphHash({nodes,edges},settings){
   return hash>>>0;
 }
 
-// src/flat-layout.js
-// The solver and the renderer use the same units for positions and disc radii.
-function flatRadius(n){
-  return n.ring ? 2.45+.35*Math.sqrt(Math.min(8,n.degree)) : 3.05+.68*Math.sqrt(Math.min(18,n.degree));
-}
-
-// [x, y, reserved radius, ring, group, anchor x, anchor y]. Each pair
-// has 23% extra clearance, so a small degree change can use that space.
-function validFlatPosition(p,n){
-  return Array.isArray(p) && p.length===7 && p[3]===+n.ring && p[4]===n.group &&
-    p[2]*1.23>=flatRadius(n) && p[2]<=6 && [0,1,2,5,6].every(i=>Number.isFinite(p[i]) && Math.abs(p[i])<1e7);
-}
-
-function* flatLayoutSteps({nodes,edges,positions}){
-  const {sin,cos,sqrt,hypot,max,min,PI}=Math;
-  const golden=PI*(3-sqrt(5)),tau=PI*2;
-  const groups=new Map(),ring=[],result={};
-  let work=0;
-  const points=[];
-  for(const [i,n] of nodes.entries()){
-    if(++work%512===0)yield;
-    const saved=positions[n.path],fixed=validFlatPosition(saved,n);
-    const p={i,fixed,r:fixed?saved[2]:flatRadius(n),near:[],x:0,y:0};
-    points.push(p);
-    if(n.ring){
-      if(fixed){p.x=saved[0];p.y=saved[1];}
-      ring.push(p);
-      continue;
-    }
-    if(!groups.has(n.group))groups.set(n.group,{name:n.group,items:[],area:0,x:0,y:0,fixed:false});
-    const group=groups.get(n.group);
-    if(fixed){
-      group.fixed=true;
-      group.x=saved[5];group.y=saved[6];
-      p.x=saved[0]-group.x;p.y=saved[1]-group.y;
-    }
-    group.items.push(p);
-    group.area+=p.r*p.r;
-  }
-  for(const [a,b] of edges){
-    if(++work%1024===0)yield;
-    if(nodes[a].group!==nodes[b].group || nodes[a].ring)continue;
-    if(!points[a].fixed)points[a].near.push(points[b]);
-    if(!points[b].fixed)points[b].near.push(points[a]);
-  }
-
-  // Local spatial index. The largest possible pair of padded radii fits in one cell.
-  const cells=new Map(),step=18;
-  const key=(x,y)=>x*2000000+y;
-  function add(p){
-    const id=key(Math.floor(p.x/step),Math.floor(p.y/step));
-    if(!cells.has(id))cells.set(id,[]);
-    cells.get(id).push(p);
-  }
-  function nearby(p,repel){
-    const u=Math.floor(p.x/step),v=Math.floor(p.y/step);
-    for(let x=u-1;x<=u+1;x++)for(let y=v-1;y<=v+1;y++){
-      const list=cells.get(key(x,y));
-      if(!list)continue;
-      for(const q of list){
-        if(p===q)continue;
-        const dx=p.x-q.x,dy=p.y-q.y,d2=dx*dx+dy*dy;
-        const gap=(p.r+q.r)*(repel?1.5:1.23);
-        if(d2>=gap*gap)continue;
-        if(!repel)return true;
-        const d=sqrt(d2)||.001,f=(gap/d-1)*.34;
-        p.dx+=dx*f;p.dy+=dy*f;
-      }
-    }
-    return false;
-  }
-  // Hard collision pass after relaxation. Only new discs search for an open spot.
-  function* settle(p){
-    const x=p.x,y=p.y;
-    for(let k=1;nearby(p,false);k++){
-      if(k%128===0)yield;
-      const d=.65*p.r*sqrt(k),a=(k+p.i)*golden;
-      p.x=x+d*cos(a);p.y=y+d*sin(a);
-    }
-    add(p);
-  }
-  const clusters=[...groups.values()];
-  for(const g of clusters){
-    const moving=g.items.filter(p=>!p.fixed);
-    g.changed=!!moving.length;
-    const radius=1.85*sqrt(g.area);
-    for(const [i,p] of moving.entries()){
-      const a=golden*i+g.items.length*.43;
-      const d=radius*sqrt((i*.41421356+.31)%1);
-      p.x=d*cos(a);p.y=d*sin(a);
-      if(g.fixed){
-        const neighbors=p.near.filter(q=>q.fixed);
-        if(neighbors.length){
-          p.x=.08*p.x+neighbors.reduce((s,q)=>s+q.x,0)/neighbors.length;
-          p.y=.08*p.y+neighbors.reduce((s,q)=>s+q.y,0)/neighbors.length;
-        }
-      }
-    }
-    // Same-group springs shorten local paths. Independent anchor wells keep
-    // cross-group links from pulling whole clusters through one another.
-    const iterations=!moving.length?0:g.fixed?16:32;
-    for(let t=0;t<iterations;t++){
-      cells.clear();
-      for(const p of g.items)add(p);
-      for(const p of moving){
-        if(++work%128===0)yield;
-        const d=hypot(p.x,p.y)||1;
-        const pull=.003+max(0,1-radius/d)*.38;
-        p.dx=-p.x*pull;p.dy=-p.y*pull;
-        const stiffness=.041/max(1,p.near.length);
-        for(const q of p.near){
-          const dx=q.x-p.x,dy=q.y-p.y;
-          const f=stiffness*(1-2.8*(p.r+q.r)/(hypot(dx,dy)||1));
-          p.dx+=dx*f;p.dy+=dy*f;
-        }
-        nearby(p,true);
-      }
-      for(const p of moving){
-        const k=min(1,5/(hypot(p.dx,p.dy)||1));
-        p.x+=p.dx*k;p.y+=p.dy*k;
-      }
-    }
-    cells.clear();
-    for(const p of g.items)if(p.fixed)add(p);
-    for(const p of moving){
-      if(++work%128===0)yield;
-      yield* settle(p);
-    }
-    g.r=0;
-    for(const p of g.items)g.r=max(g.r,hypot(p.x,p.y)+p.r);
-  }
-
-  // Pack measured cluster envelopes into a landscape shape. Keep cached
-  // anchors unless growth actually closes the gap to another cluster.
-  clusters.sort((a,b)=>b.fixed-a.fixed || a.changed-b.changed || b.r-a.r || (a.name<b.name?-1:1));
-  const placed=[];
-  function clear(x,y,r){
-    for(const g of placed)if((x-g.x)**2+(y-g.y)**2 < (g.r+r+max(6,.17*min(g.r,r)))**2)return false;
-    return true;
-  }
-  // A shelf bounds placement cost for vaults with thousands of distinct tags.
-  const width=sqrt(clusters.reduce((s,g)=>s+(g.r*2.35+9)**2,0)*1.6);
-  let rowX=-width/2,rowY=0,rowHeight=0;
-  for(const g of clusters){
-    if(++work%64===0)yield;
-    if(g.fixed && (!g.changed || clear(g.x,g.y,g.r))){
-      rowY=max(rowY,g.y+g.r+9);
-    }else if(clusters.length>64){
-      const size=g.r*2.35+9;
-      if(rowX+size>width/2){rowX=-width/2;rowY+=rowHeight;rowHeight=0;}
-      g.x=rowX+size/2;g.y=rowY+size/2;
-      rowX+=size;rowHeight=max(rowHeight,size);
-    }else{
-      let best=Infinity;
-      for(const h of placed){
-        const d=g.r+h.r+max(10,.33*min(g.r,h.r));
-        for(let k=0;k<48;k++){
-          const a=tau*k/48+.085;
-          const x=h.x+d*cos(a),y=h.y+d*sin(a);
-          const score=(x/1.57)**2+y*y;
-          if(score<best && clear(x,y,g.r)){g.x=x;g.y=y;best=score;}
-        }
-      }
-    }
-    placed.push(g);
-  }
-  let x0=Infinity,y0=Infinity,x1=-Infinity,y1=-Infinity;
-  for(const g of clusters)for(const p of g.items){
-    const x=g.x+p.x,y=g.y+p.y;
-    result[nodes[p.i].path]=[x,y,p.r,0,g.name,g.x,g.y];
-    x0=min(x0,x);y0=min(y0,y);x1=max(x1,x);y1=max(y1,y);
-  }
-  if(!ring.length)return result;
-
-  // Sparse groups occupy an elliptical band outside the actual core. A
-  // low-discrepancy angle spreads even the earliest arrivals around the band.
-  const cx=clusters.length?(x0+x1)/2:0,cy=clusters.length?(y0+y1)/2:0;
-  const aspect=1.58;
-  const distance=(x,y)=>hypot((x-cx)/aspect,y-cy);
-  let outer=0;
-  for(const g of clusters)for(const p of g.items)outer=max(outer,distance(p.x+g.x,p.y+g.y)+p.r);
-  const inner=outer+max(16,outer*.105);
-  const band=max(16,sqrt(inner*inner+ring.length*16)-inner,outer*.145);
-  cells.clear();
-  for(const p of ring){
-    if(p.fixed && distance(p.x,p.y)>outer+max(9,outer*.05))add(p);
-    else p.fixed=false;
-  }
-  for(const [i,p] of ring.entries()){
-    if(++work%128===0)yield;
-    if(!p.fixed){
-      const a=i*golden;
-      const d=sqrt(inner*inner+((inner+band)**2-inner*inner)*((i*.41421356+.31)%1));
-      p.x=cx+aspect*d*cos(a);p.y=cy+d*sin(a);
-      // Search along and then outside the band, never into the core.
-      for(let k=1;nearby(p,false);k++){
-        if(k%128===0)yield;
-        const b=a+k*golden,r=d+k*.18;
-        p.x=cx+aspect*r*cos(b);p.y=cy+r*sin(b);
-      }
-      add(p);
-    }
-    result[nodes[p.i].path]=[p.x,p.y,p.r,1,nodes[p.i].group,0,0];
-  }
-  return result;
-}
-
 // src/layout.js
-// Positions are [x, y, z, ring, group]. Older records lack group identity.
-function validPosition(p,n) {
-  return Array.isArray(p) && p.length===5 && p[3]===+n.ring && p[4]===n.group
-    && p.slice(0,3).every(x=>Number.isFinite(x) && Math.abs(x)<10);
-}
-
-// Both execution paths drive this deterministic generator. Yield inside the hot
-// loops so even one iteration of a large graph can span several UI turns.
-function* layoutSteps({nodes, edges, positions, flat}) {
-  if(flat)return yield* flatLayoutSteps({nodes,edges,positions});
-  const tau = 2*Math.PI;
-  let seed = 93751;
-  function rand() { seed = (Math.imul(seed,1664525)+1013904223)>>>0; return seed/4294967296; }
-  const normal = () => Math.sqrt(-2*Math.log(1-rand())) * Math.cos(tau*rand());
-  const scatter = (p,s) => p.map(v => v + s*normal());
-  const groups = [...new Set(nodes.filter(n=>!n.ring).map(n=>n.group))].sort();
-  const anchors = new Map(groups.map((g,i) => {
-    const a = i*2.399963, r = groups.length===1 ? 0 : .42+.5*Math.sqrt(i/groups.length);
-    return [g, [r*Math.cos(a), .79*r*Math.sin(a), .29*Math.sin(a*2.7)]];
-  }));
-  const subgroups = new Map();
-  const rings = nodes.filter(n=>n.ring).length;
-  let rank = 0;
-  const points = [];
-  let work = 0;
-  for (const [i,n] of nodes.entries()) {
-    if (++work%256===0) yield;
-    const saved = positions[n.path];
-    const fixed = validPosition(saved,n);
-    let target;
-    if (n.ring) {
-      // Interleave three tilted streams in date order. No folder has a reserved lane.
-      const u = rank/Math.max(1,rings), lane = rank++%3;
-      const a = u*7.7 + lane*tau/3 + .024*normal();
-      const r = 1.24 + .62*u + .054*Math.sin(3*a+u*5);
-      target = scatter([r*Math.cos(a), .23*Math.sin(a+.7)*r+.126*Math.sin(3*a+lane), .93*r*Math.sin(a)], .038);
-    } else {
-      const key = JSON.stringify([n.group,n.sub]);
-      if (!subgroups.has(key)) subgroups.set(key,scatter(anchors.get(n.group),n.sub ? .145 : 0));
-      target = subgroups.get(key);
-    }
-    const x = fixed ? saved.slice(0,3) : n.ring ? target : scatter(target,.21);
-    points.push({i,x,target,fixed,ring:n.ring,v:[0,0,0],neighbors:[]});
-  }
-  const core = points.filter(p=>!p.ring);
-  const moving = core.filter(p=>!p.fixed);
-  const incremental = points.some(p=>p.fixed);
-  // A move should follow its destination cluster, even if most links still point back.
-  const centroids = new Map();
-  for (const p of core) {
-    if (!p.fixed) continue;
-    const group = nodes[p.i].group;
-    if (!centroids.has(group)) centroids.set(group,[0,0,0,0]);
-    const sum=centroids.get(group);
-    for(let k=0;k<3;k++)sum[k]+=p.x[k];
-    sum[3]++;
-  }
-  const springs = [];
-  for (const [i,j] of edges) {
-    if (++work%1024===0) yield;
-    const a=points[i], b=points[j];
-    if (a.fixed && b.fixed) continue;
-    if (a.fixed) b.neighbors.push(a);
-    if (b.fixed) a.neighbors.push(b);
-    if (a.ring || b.ring) continue;
-    const same = nodes[i].group===nodes[j].group;
-    const w = Math.pow(10/Math.max(10,nodes[i].degree,nodes[j].degree),.48);
-    springs.push({a,b,same,w});
-  }
-  for (const p of moving) {
-    const n=nodes[p.i], previous=positions[n.path];
-    if (previous?.[4]!==undefined && previous[4]!==n.group) {
-      const sum=centroids.get(n.group);
-      if (sum) p.target=sum.slice(0,3).map(v=>v/sum[3]);
-      p.x=scatter(p.target,.085);
-      continue;
-    }
-    if (!p.neighbors.length) continue;
-    const center = [0,0,0];
-    for (const other of p.neighbors) for(let k=0;k<3;k++) center[k]+=other.x[k]/p.neighbors.length;
-    p.target = center.map((v,k)=>.88*v+.12*p.target[k]);
-    p.x = scatter(center,.068);
-  }
-
-  // Local softened repulsion. A cell list bounds work on large imports.
-  const steps = !moving.length ? 0 : incremental ? 32 : core.length>3000 ? 58 : 104;
-  const cells = new Map();
-  const width = .18*Math.min(1,Math.sqrt(1800/Math.max(1,core.length)));
-  const key = (x,y,z) => (x*1024+y)*1024+z;
-  const strength = .0000084*Math.min(1,1800/Math.max(1,core.length));
-  function repel(a){
-    const {x,v} = a;
-    for(let k=0;k<3;k++) v[k]=.65*v[k]+.029*(a.target[k]-x[k]);
-    const cx=Math.floor(x[0]/width),cy=Math.floor(x[1]/width),cz=Math.floor(x[2]/width);
-    for(let i=cx-1;i<=cx+1;i++) for(let j=cy-1;j<=cy+1;j++) for(let k=cz-1;k<=cz+1;k++) {
-      const cell = cells.get(key(i,j,k));
-      if (!cell) continue;
-      for (const b of cell) {
-        if (a===b) continue;
-        const dx=x[0]-b.x[0],dy=x[1]-b.x[1],dz=x[2]-b.x[2];
-        const r2=dx*dx+dy*dy+dz*dz+.00043;
-        if (r2>width*width) continue;
-        const force=strength/(r2*Math.sqrt(r2)*(1+9*r2));
-        v[0]+=dx*force; v[1]+=dy*force; v[2]+=dz*force;
-      }
-    }
-  }
-  function indexPoint(p){
-    const id=key(Math.floor(p.x[0]/width),Math.floor(p.x[1]/width),Math.floor(p.x[2]/width));
-    if(!cells.has(id))cells.set(id,[]);
-    cells.get(id).push(p);
-  }
-  function attract({a,b,same,w}){
-    const d=Math.hypot(a.x[0]-b.x[0],a.x[1]-b.x[1],a.x[2]-b.x[2]) || .001;
-    const pull=w*(same ? .022 : .007)*(1-(same ? .135 : .35)/d);
-    for(let k=0;k<3;k++){
-      const f=(b.x[k]-a.x[k])*pull;
-      if(!a.fixed)a.v[k]+=f;
-      if(!b.fixed)b.v[k]-=f;
-    }
-  }
-  function batch(items,start,size,visit){
-    const end=Math.min(items.length,start+size);
-    for(let i=start;i<end;i++)visit(items[i]);
-  }
-  for(let step=0;step<steps;step++){
-    cells.clear();
-    for(let i=0;i<core.length;i+=1024){batch(core,i,1024,indexPoint);yield;}
-    for(let i=0;i<moving.length;i+=64){batch(moving,i,64,repel);yield;}
-    for(let i=0;i<springs.length;i+=512){batch(springs,i,512,attract);yield;}
-    const cool=Math.min(1,(steps-step)/28);
-    for(const p of moving)for(let k=0;k<3;k++)p.x[k]+=cool*Math.max(-.035,Math.min(.035,p.v[k]));
-  }
-  const result={};
-  for (const p of points) {
-    if (++work%512===0) yield;
-    const n=nodes[p.i];
-    result[n.path]=[...p.x.map(v=>+v.toFixed(6)),+p.ring,n.group];
-  }
-  return result;
-}
-
-function solveLayout(input) {
-  const steps=layoutSteps(input);
-  let step;
-  do { step=steps.next(); } while(!step.done);
-  return step.value;
-}
-
-function solveInChunks(input,signal) {
-  const steps=layoutSteps(input);
+function solveInChunks(input,signal,progress) {
+  const steps=motionSteps(input,progress);
   return new Promise((resolve,reject)=>{
     let timer;
     function finish(value,error) {
@@ -559,23 +203,26 @@ function solveInChunks(input,signal) {
   });
 }
 
-async function layoutJob(graph, positions, signal, flat=false) {
-  const {nodes,edges}=graph;
+// The Blob only contains static functions. Vault data travels by structured clone.
+function workerMain(e){
+  const steps=motionSteps(e.data,progress=>self.postMessage({progress}));
+  let result;
+  do{result=steps.next();}while(!result.done);
+  self.postMessage(result.value);
+}
+
+async function runWorker(input,signal,progress){
   if(signal.aborted)return null;
-  const valid=flat?validFlatPosition:validPosition;
-  if(Object.keys(positions).length===nodes.length && nodes.every(n=>valid(positions[n.path],n)))return positions;
-  if(!nodes.length)return {};
-  const input={nodes:nodes.map(({path,group,sub,degree,ring})=>({path,group,sub,degree,ring})),edges,positions,flat};
   let url,worker,cancel;
   try {
-    const code=[validPosition,flatRadius,validFlatPosition,flatLayoutSteps,layoutSteps,solveLayout].join('\n')+
-      '\nself.onmessage = e => self.postMessage(solveLayout(e.data))';
+    const code=[flatRadius,packFrame,unpackFrame,motionSlots,motionSteps].join('\n')+
+      '\nself.onmessage='+workerMain.toString();
     url=URL.createObjectURL(new Blob([code],{type:'text/javascript'}));
     worker=new Worker(url);
     return await new Promise((resolve,reject)=>{
       cancel=()=>resolve(null);
       signal.addEventListener('abort',cancel);
-      worker.onmessage=e=>resolve(e.data);
+      worker.onmessage=e=>typeof e.data.progress==='number'?progress?.(e.data.progress):resolve(e.data);
       worker.onerror=worker.onmessageerror=e=>{
         e.preventDefault?.();
         reject(new Error('Worker unavailable'));
@@ -584,7 +231,7 @@ async function layoutJob(graph, positions, signal, flat=false) {
     });
   } catch {
     // Includes Blob policy restrictions, worker startup, cloning and execution errors.
-    return solveInChunks(input,signal);
+    return solveInChunks(input,signal,progress);
   } finally {
     if(cancel)signal.removeEventListener('abort',cancel);
     worker?.terminate();
@@ -605,6 +252,365 @@ function changePaths(positions,oldPath,newPath) {
   return changed;
 }
 
+// src/motion.js
+// The solver and the renderer use the same units for positions and disc radii.
+function flatRadius(n){
+  return n.ring ? 2.45+.35*Math.sqrt(Math.min(8,n.degree)) : 3.05+.68*Math.sqrt(Math.min(18,n.degree));
+}
+
+// Keyframes are indexed by birth order. Calendar weights can change after an
+// edit, so the clock is assigned separately from the reusable physics states.
+function motionPlan(nodes,edges,flat){
+  const n=nodes.length;
+  const stride=n<=140?1:n<=280?2:n<=550?4:n<=1000?8:n<=1600?12:n<=2300?16:n<=3500?24:Math.ceil(n/48);
+  const frames=[];
+  let hash=2166136261,link=0;
+  function add(x){hash=Math.imul(hash^x,16777619);}
+  function string(s){add(s.length);for(let i=0;i<s.length;i++)add(s.charCodeAt(i));}
+  function mark(count,tail=0,part=0){
+    frames.push({count,part,links:link,key:[count,link,hash>>>0,tail,part].join('/')});
+  }
+  const subdivisions=Math.max(1,Math.floor(120/Math.max(1,n)));
+  add(5);add(+flat);add(+(n>3500));
+  for(const [i,p] of nodes.entries()){
+    string(p.path);string(p.group);string(p.sub||'');string(p.date);add(+p.ring);
+    while(link<edges.length && edges[link][1]===i)add(edges[link++][0]+1);
+    add(-1);
+    if(i===0 || (i+1)%stride===0 || i===n-1){
+      for(let j=0;j<subdivisions;j++)mark(i+1,0,j/subdivisions);
+    }
+  }
+  if(n)for(let k=1;k<=5;k++)mark(n,k);
+  return frames;
+}
+
+function packFrame(array){
+  let limit=1;
+  for(const x of array)limit=Math.max(limit,Math.abs(x));
+  const unit=limit/32760,data=new Int16Array(array.length);
+  for(let i=0;i<array.length;i++)data[i]=Math.round(array[i]/unit);
+  const bytes=new Uint8Array(data.buffer);
+  let text='';
+  for(let i=0;i<bytes.length;i+=8192)text+=String.fromCharCode(...bytes.subarray(i,i+8192));
+  return {unit,data:btoa(text)};
+}
+function unpackFrame(frame){
+  const bytes=atob(frame.data),packed=new Int16Array(bytes.length/2);
+  const out=new Float32Array(packed.length);
+  const raw=new Uint8Array(packed.buffer);
+  for(let k=0;k<bytes.length;k++)raw[k]=bytes.charCodeAt(k);
+  for(let k=0;k<out.length;k++)out[k]=packed[k]*frame.unit;
+  return out;
+}
+
+// Enumerate staggered rows from the centre outwards. Existing groups keep
+// their slots as new groups appear, even if a later group is larger.
+function motionSlots(total){
+  const m=Math.ceil(Math.sqrt(total))+1,slots=[];
+  for(let j=-m;j<=m;j++)for(let i=-m;i<=m;i++){
+    const x=i+(j&1)*.5,y=j*.89;
+    slots.push({x,y,score:x*x*.63+y*y});
+  }
+  return slots.sort((a,b)=>a.score-b.score);
+}
+
+function* motionSteps({nodes,edges,plan,flat,prefix},progress){
+  const {sin,cos,sqrt,hypot,min,max,PI}=Math;
+  const dim=flat?2:3,N=nodes.length,golden=PI*(3-sqrt(5));
+  const frames=prefix.slice(),byName=new Map(),groups=[],points=[];
+  const slots=motionSlots(new Set(nodes.map(n=>n.group)).size);
+  let ringCount=0,link=0;
+  const degree=new Uint32Array(N);
+  const dx=new Float32Array(N),dy=new Float32Array(N),dz=new Float32Array(N);
+  const cells=new Map(),next=new Int32Array(N);
+  const id=(x,y)=>x*100000+y;
+  function index(p){
+    const key=id(Math.floor(p.x/19),Math.floor(p.y/19));
+    next[p.i]=cells.get(key)??-1;
+    cells.set(key,p.i);
+  }
+  function repel(p){
+    const x=Math.floor(p.x/19),y=Math.floor(p.y/19);
+    for(let u=x-1;u<=x+1;u++)for(let v=y-1;v<=y+1;v++){
+      for(let j=cells.get(id(u,v))??-1;j>=0;j=next[j]){
+        const q=points[j],a=p.x-q.x,b=p.y-q.y,d2=a*a+b*b;
+        const gap=(p.r+q.r)*1.48;
+        if(d2>=gap*gap)continue;
+        const f=.44*(gap/sqrt(d2+.0001)-1);
+        dx[p.i]+=a*f;dy[p.i]+=b*f;dx[j]-=a*f;dy[j]-=b*f;
+      }
+    }
+    index(p);
+  }
+  function restore(frame){
+    const previous=unpackFrame(frame);
+    for(const p of points){
+      p.x=previous[p.i*dim];p.y=previous[p.i*dim+1];p.z=flat?0:previous[p.i*dim+2];
+    }
+  }
+  for(const [k,spec] of plan.entries()){
+    const {count,links}=spec;
+    const old=points.length;
+    for(let i=old;i<count;i++){
+      const n=nodes[i];
+      let g=byName.get(n.group);
+      if(!g){
+        g={size:0,x:0,y:0,z:0};
+        byName.set(n.group,g);
+        if(!n.ring){g.slot=slots[groups.length];groups.push(g);}
+      }
+      const rank=n.ring?ringCount++:g.size;
+      g.size++;
+      const phase=rank*golden+Math.sin(i*42.71)*.4;
+      let sub=0;
+      for(const ch of n.sub||'')sub=Math.imul(sub^ch.charCodeAt(0),16777619);
+      points.push({i,g,rank,phase,layer:sin(sub),born:k,ring:n.ring,x:0,y:0,z:0});
+    }
+    while(link<links){
+      const [a,b]=edges[link++];
+      degree[a]++;degree[b]++;
+    }
+    if(k<prefix.length-1)continue;
+    // Size anchor spacing using only this prefix. A small orbital drift and
+    // the changing centre of mass move entire neighbourhoods together.
+    let radius=0,left=Infinity,right=-Infinity,top=Infinity,bottom=-Infinity;
+    for(const g of groups){
+      g.r=9.35*sqrt(g.size)+9;
+      radius=max(radius,g.r);
+    }
+    const turn=.24*sin(k*.046)+.07*sin(k*.093);
+    for(const [j,g] of groups.entries()){
+      g.ox=g.x;g.oy=g.y;g.oz=g.z;
+      const a=k*.078+j*2.15;
+      const u=g.slot.x*cos(turn)-g.slot.y*sin(turn);
+      const v=g.slot.y*cos(turn)+g.slot.x*sin(turn);
+      g.x=radius*(2.65*u+.175*sin(a));
+      g.y=radius*(2.65*v+.175*cos(a*.91));
+      g.z=flat?0:radius*.34*sin(a*.74);
+      left=min(left,g.x-g.r);right=max(right,g.x+g.r);
+      top=min(top,g.y-g.r);bottom=max(bottom,g.y+g.r);
+    }
+    const cx=groups.length?(left+right)*.5:0,cy=groups.length?(top+bottom)*.5:0;
+    let outer=0;
+    for(const g of groups){
+      g.x-=cx;g.y-=cy;
+      outer=max(outer,hypot(g.x/1.53,g.y)+g.r);
+    }
+    if(k===prefix.length-1){restore(prefix[k]);continue;}
+    const band=max(15,outer*.12,sqrt(outer*outer+ringCount*18)-outer);
+    for(const p of points){
+      const {g,i,phase}=p;
+      p.r=flatRadius({degree:degree[i],ring:p.ring});
+      if(p.ring){
+        const a=p.rank*golden+k*.004;
+        const base=outer*1.065+15;
+        const r=sqrt(base*base+(2*base+band)*band*((p.rank*.41421356+.31)%1));
+        const weight=i>=old?1:.72;
+        p.x+=(1.53*r*cos(a)-p.x)*weight;
+        p.y+=(r*sin(a)-p.y)*weight;
+        p.z=flat?0:sin(a*3+phase)*r*.07;
+      }else if(i>=old){
+        const neighbor=points[nodes[i].source];
+        const from=neighbor && neighbor.g===g?neighbor:g;
+        p.x=from.x+11*cos(phase);p.y=from.y+11*sin(phase);p.z=flat?0:from.z+8*sin(i);
+      }else{
+        p.x+=g.x-g.ox;p.y+=g.y-g.oy;p.z+=g.z-g.oz;
+      }
+    }
+    const rounds=N>3500?4:6;
+    for(let step=0;step<rounds;step++){
+      dx.fill(0,0,count);dy.fill(0,0,count);dz.fill(0,0,count);
+      cells.clear();
+      for(const p of points){
+        if(p.i%512===0)yield;
+        const {i,g,phase}=p;
+        if(!p.ring){
+          const a=phase+.48*sin(k*.092+phase)+.024*k;
+          const d=g.r*(.38+.59*((i*.75487766+.3)%1));
+          dx[i]=(g.x+cos(a)*d-p.x)*.069;
+          dy[i]=(g.y+sin(a)*d-p.y)*.069;
+          if(!flat)dz[i]=(g.z+g.r*(.28*sin(phase+k*.04)+.19*p.layer)-p.z)*.074;
+        }
+        repel(p);
+      }
+      // A fresh spring initially exerts a stronger pull. The other springs
+      // transmit that impulse to earlier neighbours in subsequent substeps.
+      for(let e=0;e<links;e++){
+        if(e%2048===0)yield;
+        const [i,j]=edges[e],p=points[i],q=points[j];
+        const x=q.x-p.x,y=q.y-p.y,z=q.z-p.z,d=hypot(x,y,z)||1;
+        const age=k-q.born;
+        const strength=(p.g===q.g?.019:.005)+.115*max(0,1-age/(N>3500?1.6:3.5));
+        const f=min(45,d-16)*strength/(d*sqrt(max(1,degree[i],degree[j])*.42));
+        const start=p.ring?f*.15:f,end=q.ring?f*.15:f;
+        dx[i]+=x*start;dy[i]+=y*start;dz[i]+=z*start;
+        dx[j]-=x*end;dy[j]-=y*end;dz[j]-=z*end;
+      }
+      for(const p of points){
+        const {i,g}=p;
+        const limit=min(1,(p.ring?1.1:5.8)/(hypot(dx[i],dy[i],dz[i])||1));
+        p.x+=dx[i]*limit;p.y+=dy[i]*limit;p.z+=dz[i]*limit;
+        if(!p.ring){
+          const x=p.x-g.x,y=p.y-g.y,d=hypot(x,y);
+          if(d>g.r-p.r){
+            p.x=g.x+x*(g.r-p.r)/d;p.y=g.y+y*(g.r-p.r)/d;
+          }
+        }
+      }
+    }
+    // Keep even recently linked sparse notes outside the evolving core.
+    for(const p of points)if(p.ring){
+      const d=hypot(p.x/1.53,p.y)||1;
+      const scale=max(1,(outer*1.04+9)/d);
+      p.x*=scale;p.y*=scale;
+    }
+    const out=new Float32Array(count*dim);
+    for(const p of points){
+      out[p.i*dim]=p.x;out[p.i*dim+1]=p.y;
+      if(!flat)out[p.i*dim+2]=p.z;
+    }
+    const packed=packFrame(out);
+    frames.push({...packed,key:spec.key});
+    // Restart at exactly the same precision as an incremental cache resume.
+    restore(packed);
+    if(k%4===0 || k===plan.length-1)progress?.((k+1)/plan.length);
+    yield;
+  }
+  return {hash:plan.at(-1)?.key,frames};
+}
+
+async function motionJob(graph,cache,signal,flat,progress){
+  const {nodes,edges}=graph;
+  const plan=motionPlan(nodes,edges,flat);
+  const dim=flat?2:3;
+  const prefix=[];
+  for(const [k,s] of plan.entries()){
+    const item=cache?.frames?.[k];
+    if(item?.key!==s.key || !(item.unit>0 && Number.isFinite(item.unit)) ||
+      typeof item.data!=='string' || item.data.length!==4*Math.ceil(s.count*dim*2/3) ||
+      !/^[A-Za-z0-9+/]+={0,2}$/.test(item.data))break;
+    prefix.push(item);
+  }
+  if(!plan.length)return {cache:null,plan,frames:[],reused:0};
+  const hit=prefix.length===plan.length && cache.hash===plan.at(-1).key && cache.frames.length===plan.length;
+  if(!hit)progress?.(prefix.length/plan.length);
+  const next=hit?cache:await runWorker({plan,flat,prefix,edges,
+    nodes:nodes.map(({source,group,sub,ring})=>({source,group,sub,ring}))},signal,progress);
+  if(!next || signal.aborted)return null;
+  const frames=next.frames.map((packed,k)=>{
+    const {count,links,part}=plan[k];
+    const tail=k-(plan.length-6);
+    const birth=nodes[count-1].t;
+    const t=tail>0?58+tail*.4:birth+part*((nodes[count]?.t??58)-birth);
+    return {t,count,links,xyz:unpackFrame(packed)};
+  });
+  return {cache:next,plan,frames,reused:prefix.length};
+}
+
+// src/playback.js
+// Centred cubic Hermite interpolation with tangents adjusted for the two
+// neighbouring time intervals. All random-access samples use the same path.
+function motionTrack(graph,dim){
+  const {frames,nodes}=graph;
+  const ids=new Map(graph.groups.map((g,i)=>[g.name,i]));
+  const group=nodes.map(n=>ids.get(n.group));
+  const coords=new Float32Array(nodes.length*3);
+  const keys=frames.map(({t,count,xyz})=>{
+    const centres=new Float32Array(ids.size*3),sizes=new Uint32Array(ids.size);
+    let x0=Infinity,y0=Infinity,x1=-Infinity,y1=-Infinity,zMax=0;
+    for(let i=0;i<count;i++){
+      const x=xyz[i*dim],y=xyz[i*dim+1],z=dim===3?xyz[i*dim+2]:0,j=group[i]*3;
+      x0=Math.min(x0,x);y0=Math.min(y0,y);x1=Math.max(x1,x);y1=Math.max(y1,y);zMax=Math.max(zMax,Math.abs(z));
+      centres[j]+=x;centres[j+1]+=y;centres[j+2]+=z;sizes[group[i]]++;
+    }
+    for(let i=0;i<centres.length;i++)centres[i]/=sizes[Math.floor(i/3)]||1;
+    return {t,count,xyz,centres,box:[x0-10,y0-10,x1+10,y1+10,zMax]};
+  });
+  // Look ahead through nearby bounds so arrivals at the edges do not snap the camera.
+  for(const [i,key] of keys.entries()){
+    key.fit=key.box.slice();
+    for(let j=Math.max(0,i-3);j<=Math.min(keys.length-1,i+5);j++){
+      const other=keys[j],w=Math.exp(-Math.abs(other.t-key.t)*.52);
+      for(let d=0;d<5;d++){
+        const change=(other.box[d]-key.box[d])*w;
+        key.fit[d]=(d<2?Math.min:Math.max)(key.fit[d],key.box[d]+change);
+      }
+    }
+  }
+  function sample(t,count){
+    let k=0;
+    while(k+2<keys.length && keys[k+1].t<=t)k++;
+    const a=keys[k],b=keys[k+1],prev=keys[Math.max(0,k-1)],after=keys[Math.min(keys.length-1,k+2)];
+    const dt=b.t-a.t,u=clamp((t-a.t)/dt),s=u*u*(3-2*u);
+    const m=u*(1-u)*(1-u)*dt/(b.t-prev.t),n=u*u*(u-1)*dt/(after.t-a.t);
+    const cubic=(p,x,y,q)=>x+(y-x)*s+m*(y-p)+n*(q-x);
+    const box=a.fit.map((x,j)=>cubic(prev.fit[j],x,b.fit[j],after.fit[j]));
+    const pulse=1+.009*Math.sin(t*1.22);
+    for(let i=0;i<count;i++){
+      const node=nodes[i],age=t-node.t,source=nodes[node.source];
+      const related=source && source.group===node.group && !node.ring;
+      const f=clamp(age/(node.ring?.95:1.28)),fly=f*f*(3-2*f);
+      for(let d=0;d<dim;d++){
+        const j=i*dim+d,h=group[i]*3+d;
+        const y=b.xyz[j],x=a.xyz[j]??y,p=prev.xyz[j]??x;
+        let v=cubic(p,x,y,after.xyz[j])*pulse;
+        if(fly<1){
+          // A cross-cluster link starts at the new note's own group anchor.
+          const center=cubic(prev.centres[h]||a.centres[h],a.centres[h]||b.centres[h],b.centres[h],after.centres[h]);
+          const spawn=node.ring?v*.95:related?coords[node.source*3+d]:center*pulse;
+          v=spawn+(v-spawn)*fly+Math.sin(i*17.53+d*2.08)*((1-fly)*5+fly*(1-fly)*29);
+        }
+        coords[i*3+d]=v;
+      }
+    }
+    const width=Math.max(125,box[2]-box[0]),height=Math.max(95,box[3]-box[1]);
+    return {coords,width,height,x:(box[0]+box[2])/2,y:(box[1]+box[3])/2,depth:box[4]};
+  }
+  return sample;
+}
+
+// Resolve interpolation crossings and perspective foreshortening in screen
+// space, independent of the order of previous seeks. The final pass limits
+// the two visible radii to their available separation, including at birth.
+function screenSpacing(length){
+  const next=new Int32Array(length),grid=new Map();
+  const x=new Float32Array(length),y=new Float32Array(length),r=new Float32Array(length);
+  const ax=new Float32Array(length),ay=new Float32Array(length);
+  function separate(count){
+    let width=1;
+    for(let i=0;i<count;i++)width=Math.max(width,2.4*r[i]);
+    const rounds=count>3500?1:3;
+    for(let pass=0;pass<=rounds;pass++){
+      grid.clear();
+      ax.fill(0,0,count);ay.fill(0,0,count);
+      for(let i=0;i<count;i++){
+        const u=Math.floor(x[i]/width),v=Math.floor(y[i]/width);
+        for(let a=u-1;a<=u+1;a++)for(let b=v-1;b<=v+1;b++){
+          for(let j=grid.get(a*1048576+b)??-1;j>=0;j=next[j]){
+            const dx=x[i]-x[j],dy=y[i]-y[j],d2=dx*dx+dy*dy;
+            const gap=(r[i]+r[j])*(pass===rounds?1.01:1.17);
+            if(d2>=gap*gap)continue;
+            const d=Math.sqrt(d2);
+            if(pass===rounds){
+              const factor=d/gap;
+              r[i]*=factor;r[j]*=factor;
+            }else{
+              const f=.46*(gap/(d||.001)-1);
+              ax[i]+=dx*f;ay[i]+=dy*f;ax[j]-=dx*f;ay[j]-=dy*f;
+            }
+          }
+        }
+        const id=u*1048576+v;
+        next[i]=grid.get(id)??-1;grid.set(id,i);
+      }
+      if(pass<rounds)for(let i=0;i<count;i++){
+        x[i]+=ax[i];y[i]+=ay[i];
+      }
+    }
+  }
+  return {x,y,r,separate};
+}
+
 // src/shaders.js
 const head=`#version 300 es
 precision highp float;
@@ -617,6 +623,10 @@ uniform sampler2D xyz,grain,categories,pigments;
 vec3 noteColor(float id){
  int i=int(id);
  return texelFetch(pigments,ivec2(i%128,i/128),0).rgb;
+}
+float noteRadius(float id){
+ int i=int(id);
+ return texelFetch(pigments,ivec2(i%128,i/128),0).a;
 }
 uniform float selected;
 float matchTopic(float id){
@@ -690,11 +700,8 @@ void main(){
  float z=max(.1,v.z),a=pos.w;
  float flare=exp(-a*4.)*(.46+.54*smoothstep(0.,.045,a));
  float surge=activeWave*pow(.5+.5*cos(length(pos.xyz)*8.5-time*4.8),6.);
- float r=info.y*1530./z;
- r*=mix(mix(1.,.70,late),mix(.84,.59,late),info.w);
- r*=1.+.06*sin(time*1.7+phase)+.32*surge+.1*beat+.84*flare;
- float coc=blur(z);
- r=clamp(r,info.z>.5?3.3:1.75,48.);
+ float r=max(.001,noteRadius(info.x));
+ float coc=min(.36,blur(z));
  float size=(r*3.1+coc*1.32)*2.;
  gl_PointSize=clamp(size*scale,3.,min(330.,res.y*.43));
  gl_Position=clip(project(v),v.z);
@@ -1003,9 +1010,7 @@ void main(){
   float depth=clamp(focus/z,.64,1.55);
   float pulse=exp(-pos.w*5.)*(.44+.56*smoothstep(0.,.04,pos.w));
   float crest=activeWave*pow(.5+.5*cos(length(pos.xyz)*8.-time*4.),6.);
-  float r=info.y*pow(5.3/max(.2,focus),.62)*pow(depth,1.12);
-  r*=mix(1.,.73,late)*(1.+.69*pulse+.10*crest);
-  r=clamp(r,info.z>.5?2.9:1.65,17.);
+  float r=noteRadius(info.x);
   float bright=(.89+.08*sin(time*1.6+phase))*(.63+.37*depth);
   bright*=mix(1.,mix(1.,.73,late),info.w);
   dye=noteColor(info.x)*matchTopic(info.x)*mix(bright,1.,stars);
@@ -1071,7 +1076,7 @@ void main(){
   float edge=1.-smoothstep(.0,1.,abs(flow.y));
   float flash=exp(-abs(flow.x)*11.);
   float lit=smoothstep(-.05,.10,flow.x);
-  vec3 color=mix(tint,tint.bgr*.18+tint*.54+vec3(.024,.043,.085)*flow.z,stars);
+  vec3 color=mix(tint,tint.bgr*.18+tint*.54+vec3(.005,.009,.014)*flow.z,stars);
   frag=vec4(color*edge*(lit+flash*mix(2.9,.45,stars)),0.);
 }`;
 const fogVS=`
@@ -1142,7 +1147,7 @@ function displayGroups(groups,style,root){
 
 // Offscreen paper and sky textures are deterministic and reused across frames.
 function drawingSurface(canvas,style,frame,scene) {
-  const c=canvas.getContext('2d',{alpha:false});
+  const c=canvas.getContext('2d',{alpha:false,willReadFrequently:true});
   const doc=canvas.ownerDocument;
   const ink=style==='ink',stars=style==='constellation',wow=style==='wow';
   let paper,background,stroke,line,opacity,high;
@@ -1207,12 +1212,14 @@ function drawingSurface(canvas,style,frame,scene) {
     c.lineCap=ink?'round':'butt';
     c.lineWidth=ink?.84:stars?.65:wow?1.35:1;
     c.strokeStyle=line;
+    const density=Math.min(1,Math.sqrt(1900/Math.max(1,frame.links)));
     for(let i=0;i<frame.links;i++){
       const [a,b]=edges[i],p=pts[a],q=pts[b];
       if(!p||!q)continue;
       const active=selection<0||events[b].category===selection||events[a].category===selection;
       const age=frame.t-events[b].t;
-      c.globalAlpha=opacity*(active?1:.08)*(events[b].ring?.48:1)*clamp(age*4);
+      const weight=events[a].category===events[b].category?.68:.22;
+      c.globalAlpha=opacity*weight*density*(active?1:.08)*(events[b].ring?.48:1)*clamp(age*4);
       if(!ink)c.strokeStyle=events[b].hex;
       c.beginPath();c.moveTo(p[0],p[1]);
       if(wow){
@@ -1254,13 +1261,12 @@ function drawingSurface(canvas,style,frame,scene) {
 }
 
 // src/flat.js
-// Orthographic canvas. Births grow in place so the solver's clearances hold
-// throughout playback. Render, picking and fit share CSS-pixel coordinates.
+// Orthographic playback. Rendering, picking and fit share CSS-pixel coordinates.
 function makeFlatScene(canvas,graph,quality){
-  const c=canvas.getContext('2d',{alpha:false}),root=canvas.parentElement;
+  const c=canvas.getContext('2d',{alpha:false,willReadFrequently:true}),root=canvas.parentElement;
   const win=canvas.ownerDocument.defaultView;
   const frame={t:0,count:0,links:0};
-  let nodes,edges,groups,bounds,rect,fit,scale,ox,oy,background,line,accent;
+  let nodes,edges,groups,sample,spacing,rect,fit,scale,ox,oy,background,line,accent;
   let panX=0,panY=0,zoom=1,selection=-1,hoverGroup=-1,hoverNode=-1;
   function refreshTheme(){
     const css=win.getComputedStyle(canvas);
@@ -1292,31 +1298,36 @@ function makeFlatScene(canvas,graph,quality){
       rect.bottom=Math.min(bottom,(legend?.top||box.top+h)-box.top-margin);
     }
     rect.w=Math.max(1,rect.right-rect.left);rect.h=Math.max(1,rect.bottom-rect.top);
-    fit=Math.min(rect.w/Math.max(1,bounds.width),rect.h/Math.max(1,bounds.height),3);
+
   }
   function setGraph(next){
     const indices=new Map(next.groups.map((g,i)=>[g.name,i]));
     groups=next.groups;
-    let left=Infinity,top=Infinity,right=-Infinity,bottom=-Infinity;
-    nodes=next.nodes.map((n,i)=>{
-      const [x,y]=n.p,r=flatRadius(n)*(n.ring?.94:.81);
-      left=Math.min(left,x-r);top=Math.min(top,y-r);
-      right=Math.max(right,x+r);bottom=Math.max(bottom,y+r);
-      return {i,x,y,r,t:n.t,approx:n.approx,group:indices.get(n.group),title:n.title,path:n.path};
-    });
-    bounds={x:(left+right)/2,y:(top+bottom)/2,width:right-left,height:bottom-top};
+    sample=motionTrack(next,2);
+    spacing=screenSpacing(next.nodes.length);
+    nodes=next.nodes.map((n,i)=>({
+      i,r:flatRadius(n)*(n.ring?.94:.85),t:n.t,approx:n.approx,group:indices.get(n.group),title:n.title,path:n.path
+    }));
     edges=next.edges;
     hoverNode=hoverGroup=-1;
     resize(quality);
   }
   function project(){
+    const bounds=sample(frame.t,frame.count);
+    fit=Math.min(rect.w/bounds.width,rect.h/bounds.height,3)*.95;
     scale=fit/zoom;
     ox=rect.left+rect.w/2+panX-bounds.x*scale;
     oy=rect.top+rect.h/2+panY-bounds.y*scale;
     for(let i=0;i<frame.count;i++){
       const n=nodes[i];
-      n.px=ox+n.x*scale;n.py=oy+n.y*scale;
-      n.size=Math.min(13,n.r*scale)*(.42+.58*clamp((frame.t-n.t)*5));
+      spacing.x[i]=ox+bounds.coords[i*3]*scale;
+      spacing.y[i]=oy+bounds.coords[i*3+1]*scale;
+      spacing.r[i]=Math.min(13,n.r*scale)*(.42+.58*clamp((frame.t-n.t)*5));
+    }
+    spacing.separate(frame.count);
+    for(let i=0;i<frame.count;i++){
+      const n=nodes[i];
+      n.px=spacing.x[i];n.py=spacing.y[i];n.size=spacing.r[i];
     }
   }
   function pick(x,y){
@@ -1382,19 +1393,23 @@ function makeFlatScene(canvas,graph,quality){
     }
     c.restore();
   }
-  function paint(time){
+  function place(time){
     frame.t=time;
     let count=0,links=0;
     while(count<nodes.length && nodes[count].t<=time)count++;
     while(links<edges.length && edges[links][1]<count)links++;
     frame.count=count;frame.links=links;
-    project();draw();
+    project();
+    return frame;
+  }
+  function paint(time){
+    place(time);draw();
     return frame;
   }
   refreshTheme();
   setGraph(graph);
   return {
-    mode:'Canvas 2D',paint,pick,setGraph,refreshTheme,
+    mode:'Canvas 2D',place,paint,pick,setGraph,refreshTheme,
     resize(next){quality=next;resize(next);},
     setColors(next){groups=next;},
     select(i){selection=i;},
@@ -1420,7 +1435,7 @@ function makeScene(canvas, graph, quality, style, force2D=false) {
   if(style==='flat')return makeFlatScene(canvas,graph,quality);
   const planar=planarStyle(style),stars=style==='constellation',quiet=style!=='wow';
   let panX=0,panY=0;
-  let edges,events,poses,colors;
+  let edges,events,poses,colors,sample,spacing,bounds;
   const H=1080, focal=1530, TAU=2*Math.PI;
   let W,ox,oy,pad,selection=-1,angles=null,zoom=1,view;
   const {sin,cos,sqrt,max,min,pow}=Math;
@@ -1454,12 +1469,12 @@ function makeScene(canvas, graph, quality, style, force2D=false) {
     state=914136;
     events=next.nodes.map(n=>({
       ...n,pos:n.p.slice(0,3),category:indices.get(n.group),phase:rand()*TAU,
-      start:add(mul(n.p.slice(0,3),.85),mul(dir(),.09)),bend:mul(dir(),.076),
       radius:quiet ? pointRadius(n) : (n.ring ? .009 : .012)+.00155*sqrt(min(28,n.degree))
     }));
     poses=new Float32Array(512*Math.ceil(events.length/128));
     colors=new Float32Array(poses.length);
-    track.clear();
+    sample=motionTrack(next,3);
+    spacing=screenSpacing(events.length);
     bufferSeed=state;
     engine?.uploadGraph?.();
     setColors(next.groups);
@@ -1470,15 +1485,12 @@ function makeScene(canvas, graph, quality, style, force2D=false) {
     for(const n of events) {
       const age=t-n.t;
       if(age<0)break;
-      const u=1-pow(1-clamp(age/(quiet?.78:.94)),3),bend=4*u*(1-u),j=count*4;
-      for(let k=0;k<3;k++){
-        const anchor=n.source>=0?mix(poses[n.source*4+k],n.pos[k],.075):n.start[k];
-        poses[j+k]=mix(anchor,n.pos[k],u)+bend*n.bend[k]+(quiet?0:.006*sin(n.phase+k*2.35+t*.74));
-      }
-      poses[j+3]=age;
+      poses[count*4+3]=age;
       recent+=max(0,1-age/.6);
       count++;
     }
+    bounds=sample(t,count);
+    for(let i=0;i<count;i++)for(let d=0;d<3;d++)poses[4*i+d]=.004*bounds.coords[i*3+d];
     while(links<edges.length && edges[links][1]<count) links++;
     Object.assign(frame,{t,count,links,late:clamp(count/1500),activity:clamp(recent/25),wave:clamp(recent/18)*(.5+.5*cos(t*5))});
   }
@@ -1487,55 +1499,46 @@ function makeScene(canvas, graph, quality, style, force2D=false) {
     return [e*a-f*d*b,-f*c,e*b+f*d*a, f*a+e*d*b,e*c,f*b-e*d*a,-c*b,d,c*a];
   }
   const proj=(r,x,y,z)=>[x*r[0]+y*r[1]+z*r[2],x*r[3]+y*r[4]+z*r[5],x*r[6]+y*r[7]+z*r[8]];
-  const flight=t=>stars ? [.024*(t-60)-.18,.56+.1*sin(t*.097),-.1+.13*cos(t*.084)] :
-    quiet ? [.046*(t-60)-.10,.48+.17*sin(t*.167-.6)-.09*clamp((t-47)/13),.139+.125*cos(.132*t)] :
-    [.077*(t-60),.48+.18*sin(.212*t),.11+.17*cos(.18*t+.6)];
-  // Sample bounds lazily. Symmetric smoothing also works when seeking backwards.
-  const track=new Map();
-  function bounds(t,r) {
-    const sx=(W-pad)*.45/focal, sy=H*.37/focal;
-    let x0=Infinity,x1=-Infinity,y0=Infinity,y1=-Infinity,near=-Infinity;
-    for(const n of events) {
-      if(n.t>t+.7)break;
-      const [x,y,z]=proj(r,...n.pos);
-      x0=min(x0,x-z*sx);x1=max(x1,x+z*sx);
-      y0=min(y0,y-z*sy);y1=max(y1,y+z*sy);
-      near=max(near,z);
-    }
-    return [(x0+x1)/2,(y0+y1)/2,max(near+1.05,(x1-x0)/(2*sx),(y1-y0)/(2*sy))];
-  }
-  // Ink projects the saved 3D coordinates onto a stationary plane.
-  // Panning and zooming never change the projection or introduce perspective.
-  function planarCamera(){
-    const r=basis([.16,.64,.04]);
-    if(!track.has('plane')){
-      let left=Infinity,right=-Infinity,bottom=Infinity,top=-Infinity;
-      for(const n of events){
-        const [x,y]=proj(r,...n.pos);
-        left=min(left,x);right=max(right,x);bottom=min(bottom,y);top=max(top,y);
-      }
-      const fit=min((W-pad)*.89/max(1.05,right-left),H*.72/max(.86,top-bottom));
-      track.set('plane',{x:(left+right)/2,y:(top+bottom)/2,fit});
-    }
-    const {x,y,fit}=track.get('plane');
-    return {r,eye:[x,y,1],fit:fit/zoom};
-  }
+  // Shallow arcs preserve the gaps between projected clusters. Free orbit
+  // still rotates the actual XYZ positions, including their evolving depth.
+  const flight=t=>{
+    const speed=stars?.066:quiet?.091:.133;
+    return [.22*sin(t*speed),.16*cos(t*speed+.6),.047*sin(t*speed*1.1)];
+  };
   function camera(t) {
-    if(planar)return planarCamera();
-    const r=basis(angles||flight(t));
+    const r=basis(planar?[0,0,0]:angles||flight(t));
     if(angles)return {r,eye:angles.eye,focus:angles.eye[2]};
-    const eye=[0,0,0];
-    let sum=0;
-    for(let i=Math.floor(t*4)-4;i<=Math.floor(t*4)+4;i++){
-      const w=max(0,1-((i-t*4)/4)**2)**3;
-      const at=clamp(i/4,0,60);
-      if(!track.has(at))track.set(at,bounds(at,basis(flight(at))));
-      const b=track.get(at);
-      for(let k=0;k<3;k++)eye[k]+=w*b[k];
-      sum+=w;
-    }
-    for(let k=0;k<3;k++)eye[k]/=sum;
+    const fit=min((W-pad)*.89/bounds.width,H*.71/bounds.height);
+    const eye=[.004*bounds.x,.004*bounds.y,.004*focal/fit];
+    if(planar)return {r,eye,fit:fit/.004/zoom};
+    eye[2]+=.004*(bounds.depth+.07*bounds.height);
     return {r,eye,focus:eye[2]};
+  }
+  function spaceProjection(){
+    const {x,y,r}=spacing,rotation=view.r;
+    for(let i=0;i<frame.count;i++){
+      const j=4*i,n=events[i];
+      const p=proj(rotation,poses[j],poses[j+1],poses[j+2]);
+      const depth=view.eye[2]-p[2];
+      const f=planar?view.fit:focal/max(.055,depth);
+      x[i]=ox+panX+f*(p[0]-view.eye[0]);
+      y[i]=oy+panY-f*(p[1]-view.eye[1]);
+      const size=flatRadius(n)*.004*f*(stars?.69:planar?.82:quiet?.92:1.);
+      r[i]=depth<=.055 && !planar?0:min(13,size)*(.55+.45*clamp(poses[j+3]*4));
+    }
+    spacing.separate(frame.count);
+    for(let i=0;i<frame.count;i++){
+      const j=i*4;
+      colors[j+3]=r[i];
+      if(planar)continue;
+      // Unproject just the transverse correction. Links, GPU point sprites,
+      // picking and the Canvas fallback now share the same corrected pose.
+      const p=proj(rotation,poses[j],poses[j+1],poses[j+2]);
+      const s=(view.eye[2]-p[2])/focal;
+      if(s<=.055/focal)continue;
+      const dx=(x[i]-ox)*s+view.eye[0]-p[0],dy=(oy-y[i])*s+view.eye[1]-p[1];
+      for(let d=0;d<3;d++)poses[j+d]+=rotation[d]*dx+rotation[3+d]*dy;
+    }
   }
   function orbit(dx,dy,wheel=0) {
     if(planar){
@@ -1556,16 +1559,8 @@ function makeScene(canvas, graph, quality, style, force2D=false) {
     angles.eye[2]+=angles.distance*zoom;
   }
   function project(i) {
-    const j=i*4;
-    const [x,y,z]=proj(view.r,poses[j],poses[j+1],poses[j+2]);
-    if(planar){
-      const size=events[i].radius*pow(zoom,-.55)*(1+.4*Math.exp(-poses[j+3]*5));
-      return [ox+panX+view.fit*(x-view.eye[0]),oy+panY-view.fit*(y-view.eye[1]),size];
-    }
-    const depth=view.eye[2]-z;
-    if(depth<=.055)return null;
-    const f=focal/depth;
-    return [ox+f*(x-view.eye[0]),oy-f*(y-view.eye[1]),quiet ? clamp(events[i].radius*pow(5.3/depth,.7),1.6,17):clamp(events[i].radius*f,2.1,48)];
+    if(i>=frame.count || !spacing.r[i])return null;
+    return [spacing.x[i],spacing.y[i],spacing.r[i]];
   }
   function pick(px,py) {
     const scale=H/canvas.clientHeight;
@@ -1625,10 +1620,11 @@ function makeScene(canvas, graph, quality, style, force2D=false) {
     }
     for(const [a,b] of edges){
       const from=events[a],to=events[b],ring=from.ring;
+      const contrast=(from.group===to.group?.74:.22)*min(1,sqrt(1900/max(1,edges.length)));
       if(quiet){
         const hub=max(from.degree,to.degree);
         const strength=from.ring||to.ring?.06:max(.07,.22*sqrt(12/max(12,hub)));
-        synapses.push(a,b,0,0,0,0,0,strength,0,0,0,rand()*.11,0,0,0,0,0);
+        synapses.push(a,b,0,0,0,0,0,strength*contrast,0,0,0,rand()*.11,0,0,0,0,0);
         continue;
       }
       const axis=norm(add(to.pos,mul(from.pos,-1))),d=dist(from.pos,to.pos);
@@ -1647,7 +1643,7 @@ function makeScene(canvas, graph, quality, style, force2D=false) {
       }
       const intensity=ring?.042:max(.095,.33*sqrt(9/max(hub,9)));
       const delay=rand()*(ring?1.38:hub>25?.36:.085);
-      synapses.push(a,b,rand()*TAU,ring?.44:.48+rand()*.38,...c1,intensity,...c2,delay,
+      synapses.push(a,b,rand()*TAU,ring?.44:.48+rand()*.38,...c1,intensity*contrast,...c2,delay,
         +ring,0,0,0,0);
     }
     return [cells,tiny,extra,roots,synapses].map(a=>new Float32Array(a));
@@ -1834,6 +1830,7 @@ function makeScene(canvas, graph, quality, style, force2D=false) {
       const n=events[frame.count-1];
       gl.activeTexture(gl.TEXTURE0);
       showNeighbors();
+      recolor();
       gl.bindTexture(gl.TEXTURE_2D,positionMap);
       gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,128,poses.length/512,gl.RGBA,gl.FLOAT,poses);
       gl.disable(gl.BLEND);
@@ -1878,14 +1875,14 @@ function makeScene(canvas, graph, quality, style, force2D=false) {
     previousSize=size;
     quality=nextQuality;
     W=H*w/h;
-    pad=w>640 ? min(W*.27,208*H/h) : 0;
+    pad=w>640 ? min(W*.29,260*H/h) : 0;
     ox=(W+pad)/2;
-    oy=H*(w>640?.44:.49);
+    oy=H*(w>640?.48:.49);
     const scale=min(nextQuality==='high'?2:1, (nextQuality==='high'?1920:1080)/max(w,h),
       canvas.ownerDocument.defaultView.devicePixelRatio || 1);
     canvas.width=max(16,Math.round(w*scale)); canvas.height=max(16,Math.round(h*scale));
     if(overlay){overlay.width=canvas.width;overlay.height=canvas.height;}
-    track.clear();
+
     engine.resize(nextQuality);
   }
   function dispose() {
@@ -1927,13 +1924,18 @@ function makeScene(canvas, graph, quality, style, force2D=false) {
     dispose();
     throw error;
   }
-  function paint(time) {
+  function place(time) {
     update(time);
     view=camera(time);
+    spaceProjection();
+    return frame;
+  }
+  function paint(time){
+    place(time);
     engine.paint(view);
     return frame;
   }
-  return {paint,pick,orbit,resize,dispose,setColors,setGraph,contextLost,contextRestored,
+  return {place,paint,pick,orbit,resize,dispose,setColors,setGraph,contextLost,contextRestored,
     get mode(){return engine.mode;},
     reset(){angles=null;zoom=1;panX=panY=0;},
     refreshTheme(){if(planar){previousSize=null;resize(quality);}},
@@ -2198,7 +2200,13 @@ function createPlayer(root, graph, settings, openNote, previous={}, changeStyle)
     if(!playing && time>=60){time=0;reset();}
     play(!playing);draw();
   };
-  slider.oninput=()=>{play(false);time=clamp(+slider.value/duration)*60;draw();};
+  function seek(seconds){
+    if(!Number.isFinite(seconds))return;
+    play(false);
+    time=clamp(seconds/duration)*60;
+    draw();
+  }
+  slider.oninput=()=>seek(+slider.value);
   camera.onclick=()=>{
     if(planar || camera.classList.contains('bt-free'))reset();
     else {scene.orbit(0,0);cameraMode(true);}
@@ -2305,7 +2313,7 @@ function createPlayer(root, graph, settings, openNote, previous={}, changeStyle)
   const themeObserver=planar?new win.MutationObserver(refreshTheme):null;
   themeObserver?.observe(doc.body,{attributes:true,attributeFilter:['class','style']});
   themeObserver?.observe(doc.documentElement,{attributes:true,attributeFilter:['class','style']});
-  const player={scene,close,setGraph,recolor,setVisible,resize,refreshTheme,get graph(){return graph;},
+  const player={scene,close,seek,setGraph,recolor,setVisible,resize,refreshTheme,get graph(){return graph;},
     state:()=>({time,playing,choice,visible,highlighted:graph.groups[selected]?.name})};
   function contextLost(e){
     e.preventDefault();
@@ -2390,6 +2398,18 @@ class TimelapseView extends ItemView {
     this.player=null;
     empty(this.root);
     element(this.root,'div','message',text);
+  }
+  progress(fraction){
+    if(!this.root)return;
+    let panel=this.root.querySelector('.bt-progress');
+    if(fraction==null){panel?.remove();return;}
+    if(!panel){
+      panel=element(this.root,'div','progress');
+      element(panel,'span');
+      element(panel,'progress').setAttribute('aria-label',this.plugin.tr('Layout','Розташування'));
+    }
+    panel.firstChild.textContent=this.plugin.tr('Calculating motion','Обчислення руху')+' '+Math.round(fraction*100)+'%';
+    panel.lastChild.value=fraction;
   }
   show(graph) {
     if(!this.root)return;
@@ -2505,6 +2525,7 @@ class BrainTimelapse extends Plugin {
     if(!this.settings.colors || typeof this.settings.colors!=='object')this.settings.colors={};
     this.positions=data.positions && typeof data.positions==='object'?data.positions:{};
     this.flatPositions=data.flatPositions && typeof data.flatPositions==='object'?data.flatPositions:{};
+    this.motion={space:data.motion?.space,plane:data.motion?.plane};
     this.memo=new WeakMap();
     this.tr=translator(this.settings);
     if(!Object.hasOwn(styleNames(this.tr),this.settings.style))this.settings.style=DEFAULTS.style;
@@ -2601,7 +2622,7 @@ class BrainTimelapse extends Plugin {
       translateCommand(this.layoutCommand,'Recompute layout','Перерахувати розташування');
       label(this.ribbon,this.tr('Open graph timelapse','Відкрити таймлапс графа'));
     }
-    if(key==='groupBy'){this.positions={};this.flatPositions={};}
+    if(key==='groupBy'){this.positions={};this.flatPositions={};this.motion={};}
     this.persist();
     this.refresh();
   }
@@ -2613,7 +2634,7 @@ class BrainTimelapse extends Plugin {
     try {
       while(this.dirty){
         this.dirty=false;
-        await this.saveData({settings:this.settings,positions:this.positions,flatPositions:this.flatPositions});
+        await this.saveData({settings:this.settings,positions:this.positions,flatPositions:this.flatPositions,motion:this.motion});
       }
     } catch {
       new Notice(this.tr('Could not save timelapse data.','Не вдалося зберегти дані таймлапсу.'));
@@ -2624,6 +2645,7 @@ class BrainTimelapse extends Plugin {
     this.timer=null;
     this.job?.abort();
     this.job=null;
+    for(const view of this.views())view.progress?.(null);
   }
   refresh(full=false){
     this.stopWork();
@@ -2676,14 +2698,24 @@ class BrainTimelapse extends Plugin {
         for(const view of views)view.seen=this.revision;
         return;
       }
-      const positions=await layoutJob(graph,this.full?{}:this[cache],signal,flat);
-      if(!positions || signal.aborted)return;
+      const mode=flat?'plane':'space';
+      const result=await motionJob(graph,this.full?null:this.motion[mode],signal,flat,fraction=>{
+        if(!signal.aborted)for(const view of views)view.progress?.(fraction);
+      });
+      if(!result || signal.aborted)return;
       this.full=false;
-      if(positions!==this[cache]){
+      graph.frames=result.frames;
+      const last=graph.frames.at(-1)?.xyz,positions={};
+      for(const [i,n] of graph.nodes.entries()){
+        const j=i*(flat?2:3);
+        n.p=positions[n.path]=flat?[last[j],last[j+1],flatRadius(n),+n.ring,n.group]:
+          [last[j]*.004,last[j+1]*.004,last[j+2]*.004,+n.ring,n.group];
+      }
+      if(result.cache!==this.motion[mode]){
+        this.motion[mode]=result.cache;
         this[cache]=positions;
         this.persist();
       }
-      for(const n of graph.nodes)n.p=positions[n.path];
       // The color debounce can finish while the worker is running.
       graph.groups.forEach((g,i)=>{
         Object.assign(g,groupColor(this.settings.colors[g.name],i));
@@ -2704,7 +2736,10 @@ class BrainTimelapse extends Plugin {
           'Не вдалося побудувати граф. Спробуйте перерахувати розташування.'));
       }
     } finally {
-      if(this.job===job)this.job=null;
+      if(this.job===job){
+        this.job=null;
+        for(const view of this.views())view.progress?.(null);
+      }
     }
   }
 }

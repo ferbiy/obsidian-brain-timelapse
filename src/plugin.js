@@ -62,6 +62,18 @@ class TimelapseView extends ItemView {
     empty(this.root);
     element(this.root,'div','message',text);
   }
+  progress(fraction){
+    if(!this.root)return;
+    let panel=this.root.querySelector('.bt-progress');
+    if(fraction==null){panel?.remove();return;}
+    if(!panel){
+      panel=element(this.root,'div','progress');
+      element(panel,'span');
+      element(panel,'progress').setAttribute('aria-label',this.plugin.tr('Layout','Розташування'));
+    }
+    panel.firstChild.textContent=this.plugin.tr('Calculating motion','Обчислення руху')+' '+Math.round(fraction*100)+'%';
+    panel.lastChild.value=fraction;
+  }
   show(graph) {
     if(!this.root)return;
     if(!graph.nodes.length){
@@ -176,6 +188,7 @@ class BrainTimelapse extends Plugin {
     if(!this.settings.colors || typeof this.settings.colors!=='object')this.settings.colors={};
     this.positions=data.positions && typeof data.positions==='object'?data.positions:{};
     this.flatPositions=data.flatPositions && typeof data.flatPositions==='object'?data.flatPositions:{};
+    this.motion={space:data.motion?.space,plane:data.motion?.plane};
     this.memo=new WeakMap();
     this.tr=translator(this.settings);
     if(!Object.hasOwn(styleNames(this.tr),this.settings.style))this.settings.style=DEFAULTS.style;
@@ -272,7 +285,7 @@ class BrainTimelapse extends Plugin {
       translateCommand(this.layoutCommand,'Recompute layout','Перерахувати розташування');
       label(this.ribbon,this.tr('Open graph timelapse','Відкрити таймлапс графа'));
     }
-    if(key==='groupBy'){this.positions={};this.flatPositions={};}
+    if(key==='groupBy'){this.positions={};this.flatPositions={};this.motion={};}
     this.persist();
     this.refresh();
   }
@@ -284,7 +297,7 @@ class BrainTimelapse extends Plugin {
     try {
       while(this.dirty){
         this.dirty=false;
-        await this.saveData({settings:this.settings,positions:this.positions,flatPositions:this.flatPositions});
+        await this.saveData({settings:this.settings,positions:this.positions,flatPositions:this.flatPositions,motion:this.motion});
       }
     } catch {
       new Notice(this.tr('Could not save timelapse data.','Не вдалося зберегти дані таймлапсу.'));
@@ -295,6 +308,7 @@ class BrainTimelapse extends Plugin {
     this.timer=null;
     this.job?.abort();
     this.job=null;
+    for(const view of this.views())view.progress?.(null);
   }
   refresh(full=false){
     this.stopWork();
@@ -347,14 +361,24 @@ class BrainTimelapse extends Plugin {
         for(const view of views)view.seen=this.revision;
         return;
       }
-      const positions=await layoutJob(graph,this.full?{}:this[cache],signal,flat);
-      if(!positions || signal.aborted)return;
+      const mode=flat?'plane':'space';
+      const result=await motionJob(graph,this.full?null:this.motion[mode],signal,flat,fraction=>{
+        if(!signal.aborted)for(const view of views)view.progress?.(fraction);
+      });
+      if(!result || signal.aborted)return;
       this.full=false;
-      if(positions!==this[cache]){
+      graph.frames=result.frames;
+      const last=graph.frames.at(-1)?.xyz,positions={};
+      for(const [i,n] of graph.nodes.entries()){
+        const j=i*(flat?2:3);
+        n.p=positions[n.path]=flat?[last[j],last[j+1],flatRadius(n),+n.ring,n.group]:
+          [last[j]*.004,last[j+1]*.004,last[j+2]*.004,+n.ring,n.group];
+      }
+      if(result.cache!==this.motion[mode]){
+        this.motion[mode]=result.cache;
         this[cache]=positions;
         this.persist();
       }
-      for(const n of graph.nodes)n.p=positions[n.path];
       // The color debounce can finish while the worker is running.
       graph.groups.forEach((g,i)=>{
         Object.assign(g,groupColor(this.settings.colors[g.name],i));
@@ -375,7 +399,10 @@ class BrainTimelapse extends Plugin {
           'Не вдалося побудувати граф. Спробуйте перерахувати розташування.'));
       }
     } finally {
-      if(this.job===job)this.job=null;
+      if(this.job===job){
+        this.job=null;
+        for(const view of this.views())view.progress?.(null);
+      }
     }
   }
 }

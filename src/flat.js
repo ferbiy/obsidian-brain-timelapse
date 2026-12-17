@@ -1,10 +1,9 @@
-// Orthographic canvas. Births grow in place so the solver's clearances hold
-// throughout playback. Render, picking and fit share CSS-pixel coordinates.
+// Orthographic playback. Rendering, picking and fit share CSS-pixel coordinates.
 function makeFlatScene(canvas,graph,quality){
-  const c=canvas.getContext('2d',{alpha:false}),root=canvas.parentElement;
+  const c=canvas.getContext('2d',{alpha:false,willReadFrequently:true}),root=canvas.parentElement;
   const win=canvas.ownerDocument.defaultView;
   const frame={t:0,count:0,links:0};
-  let nodes,edges,groups,bounds,rect,fit,scale,ox,oy,background,line,accent;
+  let nodes,edges,groups,sample,spacing,rect,fit,scale,ox,oy,background,line,accent;
   let panX=0,panY=0,zoom=1,selection=-1,hoverGroup=-1,hoverNode=-1;
   function refreshTheme(){
     const css=win.getComputedStyle(canvas);
@@ -36,31 +35,36 @@ function makeFlatScene(canvas,graph,quality){
       rect.bottom=Math.min(bottom,(legend?.top||box.top+h)-box.top-margin);
     }
     rect.w=Math.max(1,rect.right-rect.left);rect.h=Math.max(1,rect.bottom-rect.top);
-    fit=Math.min(rect.w/Math.max(1,bounds.width),rect.h/Math.max(1,bounds.height),3);
+
   }
   function setGraph(next){
     const indices=new Map(next.groups.map((g,i)=>[g.name,i]));
     groups=next.groups;
-    let left=Infinity,top=Infinity,right=-Infinity,bottom=-Infinity;
-    nodes=next.nodes.map((n,i)=>{
-      const [x,y]=n.p,r=flatRadius(n)*(n.ring?.94:.81);
-      left=Math.min(left,x-r);top=Math.min(top,y-r);
-      right=Math.max(right,x+r);bottom=Math.max(bottom,y+r);
-      return {i,x,y,r,t:n.t,approx:n.approx,group:indices.get(n.group),title:n.title,path:n.path};
-    });
-    bounds={x:(left+right)/2,y:(top+bottom)/2,width:right-left,height:bottom-top};
+    sample=motionTrack(next,2);
+    spacing=screenSpacing(next.nodes.length);
+    nodes=next.nodes.map((n,i)=>({
+      i,r:flatRadius(n)*(n.ring?.94:.85),t:n.t,approx:n.approx,group:indices.get(n.group),title:n.title,path:n.path
+    }));
     edges=next.edges;
     hoverNode=hoverGroup=-1;
     resize(quality);
   }
   function project(){
+    const bounds=sample(frame.t,frame.count);
+    fit=Math.min(rect.w/bounds.width,rect.h/bounds.height,3)*.95;
     scale=fit/zoom;
     ox=rect.left+rect.w/2+panX-bounds.x*scale;
     oy=rect.top+rect.h/2+panY-bounds.y*scale;
     for(let i=0;i<frame.count;i++){
       const n=nodes[i];
-      n.px=ox+n.x*scale;n.py=oy+n.y*scale;
-      n.size=Math.min(13,n.r*scale)*(.42+.58*clamp((frame.t-n.t)*5));
+      spacing.x[i]=ox+bounds.coords[i*3]*scale;
+      spacing.y[i]=oy+bounds.coords[i*3+1]*scale;
+      spacing.r[i]=Math.min(13,n.r*scale)*(.42+.58*clamp((frame.t-n.t)*5));
+    }
+    spacing.separate(frame.count);
+    for(let i=0;i<frame.count;i++){
+      const n=nodes[i];
+      n.px=spacing.x[i];n.py=spacing.y[i];n.size=spacing.r[i];
     }
   }
   function pick(x,y){
@@ -126,19 +130,23 @@ function makeFlatScene(canvas,graph,quality){
     }
     c.restore();
   }
-  function paint(time){
+  function place(time){
     frame.t=time;
     let count=0,links=0;
     while(count<nodes.length && nodes[count].t<=time)count++;
     while(links<edges.length && edges[links][1]<count)links++;
     frame.count=count;frame.links=links;
-    project();draw();
+    project();
+    return frame;
+  }
+  function paint(time){
+    place(time);draw();
     return frame;
   }
   refreshTheme();
   setGraph(graph);
   return {
-    mode:'Canvas 2D',paint,pick,setGraph,refreshTheme,
+    mode:'Canvas 2D',place,paint,pick,setGraph,refreshTheme,
     resize(next){quality=next;resize(next);},
     setColors(next){groups=next;},
     select(i){selection=i;},

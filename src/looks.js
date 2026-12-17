@@ -48,7 +48,7 @@ function displayGroups(groups,style,root){
 
 // Offscreen paper and sky textures are deterministic and reused across frames.
 function drawingSurface(canvas,style,frame,scene) {
-  const c=canvas.getContext('2d',{alpha:false});
+  const c=canvas.getContext('2d',{alpha:false,willReadFrequently:true});
   const doc=canvas.ownerDocument;
   const ink=style==='ink',stars=style==='constellation',wow=style==='wow';
   let paper,background,stroke,line,opacity,high;
@@ -113,12 +113,14 @@ function drawingSurface(canvas,style,frame,scene) {
     c.lineCap=ink?'round':'butt';
     c.lineWidth=ink?.84:stars?.65:wow?1.35:1;
     c.strokeStyle=line;
+    const density=Math.min(1,Math.sqrt(1900/Math.max(1,frame.links)));
     for(let i=0;i<frame.links;i++){
       const [a,b]=edges[i],p=pts[a],q=pts[b];
       if(!p||!q)continue;
       const active=selection<0||events[b].category===selection||events[a].category===selection;
       const age=frame.t-events[b].t;
-      c.globalAlpha=opacity*(active?1:.08)*(events[b].ring?.48:1)*clamp(age*4);
+      const weight=events[a].category===events[b].category?.68:.22;
+      c.globalAlpha=opacity*weight*density*(active?1:.08)*(events[b].ring?.48:1)*clamp(age*4);
       if(!ink)c.strokeStyle=events[b].hex;
       c.beginPath();c.moveTo(p[0],p[1]);
       if(wow){
