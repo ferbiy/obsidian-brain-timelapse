@@ -101,7 +101,9 @@ async function readGraph(app, settings, memo=new WeakMap(), cancelled=()=>false)
       const info = classify(file, meta, settings, excluded);
       if (!info) continue;
       const stamp = await dateOf(vault, file, meta, keys, today, memo);
-      nodes.push({...info, ...stamp, path:file.path, title:file.basename, degree:0, source:-1});
+      // Approximate body length from metadata without reading every dated file.
+      const bytes=Math.max(0,(file.stat.size??0)-(meta.frontmatterPosition?.end?.offset??0));
+      nodes.push({...info, ...stamp, bytes, path:file.path, title:file.basename, degree:0, source:-1});
     }
   }
   await Promise.all(Array.from({length:8}, readBatch));
@@ -171,7 +173,7 @@ function graphHash({nodes,edges},settings){
   string(settings.language);string(settings.groupBy);string(settings.quality);
   add(settings.duration);add(nodes.length);add(edges.length);
   for(const n of nodes){
-    string(n.path);string(n.date);string(n.group);string(n.sub);add(+n.approx);
+    string(n.path);string(n.date);string(n.group);string(n.sub);add(+n.approx);add(n.bytes);
   }
   for(const [a,b] of edges){add(a);add(b);}
   return hash>>>0;
@@ -1114,7 +1116,8 @@ function styleNames(tr) {
     flat:tr('Flat','Плаский'),
     constellation:tr('Constellation','Сузір’я'),
     ink:tr('Ink','Туш'),
-    wow:'Wow'
+    wow:'Wow',
+    modes:tr('Normal Modes','Нормальні моди')
   };
 }
 const planarStyle=style=>style==='flat'||style==='ink';
@@ -1467,11 +1470,329 @@ function makeFlatScene(canvas,graph,quality,output){
   };
 }
 
+// src/physics.js
+// Special projections of the shared motion track. Rebuild only on a graph
+// change. Every pose and every damped impulse is a function of timeline time.
+const physicsStyles={modes:normalModes};
+
+function physicsModel(notes,edges,groups,makeStyle){
+  const hubs=groups.map(g=>({size:g.size,rank:0}));
+  const data=new Float32Array(2048*Math.ceil(notes.length/128));
+  const links=new Float32Array(edges.length*4);
+  for(const n of notes){
+    n.hub=hubs[n.category];
+    n.hub.ring=n.ring;
+    n.u=(n.hub.rank++ + .5)/n.hub.size;
+    n.length=Math.min(450,Math.round(100*Math.log1p((n.bytes??100)/100)));
+  }
+  for(let i=0;i<edges.length;i++){
+    const [a,b]=edges[i];
+    links.set([a,b,notes[b].linkT,+(notes[a].category!==notes[b].category)],4*i);
+  }
+  const style=makeStyle(notes,hubs);
+  function place(frame,bounds,view,points,screen){
+    const {count,t}=frame,{coords}=bounds,{r,eye}=view;
+    const {focal,selection}=screen;
+    for(const g of hubs)g.x=g.y=g.weight=g.mass=0;
+    for(let i=0;i<count;i++){
+      const n=notes[i],g=n.hub,k=i*3;
+      const x=coords[k]*.004,y=coords[k+1]*.004,z=coords[k+2]*.004;
+      const f=focal/Math.max(.055,eye[2]-r[6]*x-r[7]*y-r[8]*z);
+      n.px=(r[0]*x+r[1]*y+r[2]*z-eye[0])*f;
+      n.py=(eye[1]-r[3]*x-r[4]*y-r[5]*z)*f;
+      n.age=t-n.t;
+      const a=clamp(n.age*3);
+      n.grow=a*a*(3-2*a);
+      n.hot=n.grow*Math.exp(-n.age*3.7);
+      n.degreeNow=n.hit=n.drive=n.pullX=n.pullY=0;
+      g.x+=n.px*n.grow;g.y+=n.py*n.grow;g.weight+=n.grow;
+      n.light=selection<0||selection===n.category?1:.035;
+    }
+    for(const g of hubs){
+      g.x/=g.weight||1;g.y/=g.weight||1;
+    }
+    for(let i=0;i<frame.links;i++){
+      const a=notes[links[i*4]],b=notes[links[i*4+1]],age=t-b.linkT;
+      const grow=clamp(age*3);
+      a.degreeNow+=grow;b.degreeNow+=grow;
+      if(age>1.8)continue;
+      const drive=Math.sin(age*(8+.018*(a.length+b.length)))*grow*Math.exp(-1.9*age);
+      const pull=Math.sin(Math.min(Math.PI,age*3.4))*Math.exp(-1.85*age);
+      const dx=b.px-a.px,dy=b.py-a.py,k=pull*Math.min(.23,43/(Math.hypot(dx,dy)+1));
+      a.pullX+=dx*k;a.pullY+=dy*k;b.pullX-=dx*k;b.pullY-=dy*k;
+      a.hit+=pull;b.hit+=pull;a.drive+=drive;b.drive+=drive;
+    }
+    // Four texels per note. The attachment point is also the hover target.
+    style.project(notes,hubs,data,frame,screen,view,links);
+    for(let i=0;i<count;i++){
+      const n=notes[i],k=i*16;
+      points.x[i]=data[k];points.y[i]=data[k+1];points.r[i]=Math.max(1,data[k+2]);
+      data[k+3]=n.light;
+      data[k+12]=n.custom?parseInt(n.hex.slice(1),16):-1;
+      data[k+13]=+n.approx;
+      data[k+14]=n.harmonic??n.phase;
+      data[k+15]=n.gain;
+    }
+  }
+  return {place,data,links,style};
+}
+
+const physicsHead=`
+uniform highp sampler2D records;
+uniform float steps, exposure;
+uniform vec2 viewport;
+vec4 record(int id,int k){
+  return texelFetch(records,ivec2((id%128)*4+k,id/128),0);
+}
+vec4 position(vec2 xy){return vec4(xy*vec2(2.,-2.)/viewport+vec2(-1.,1.),0.,1.);}
+vec3 tint(float rgb,vec3 base){
+  if(rgb<0.)return base;
+  int i=int(rgb);
+  return vec3(i>>16,(i>>8)&255,i&255)/255.;
+}
+float hash1(uint i){
+  i^=i>>16;i*=0x7feb352du;i^=i>>15;i*=0x846ca68bu;i^=i>>16;
+  return float(i>>8)/16777216.;
+}
+vec2 bezier(vec2 a,vec2 b,vec2 c,vec2 d,float t){
+  float s=1.-t;
+  return s*s*(s*a+3.*t*b)+t*t*(3.*s*c+t*d);
+}
+`;
+const physicsLine=`
+in vec3 light;
+void main(){frag=vec4(light,1.);}
+`;
+const physicsFinish=`
+in vec2 uv;
+uniform sampler2D sceneTex, nearTex, farTex, hazeTex;
+uniform float exposure;
+vec3 film(vec3 d){
+  return vec3(.012,.020,.031)+pow(1.-exp(-d),vec3(.71));
+}
+void main(){
+  vec3 core=texture(sceneTex,uv).rgb;
+  vec3 fog=.36*texture(nearTex,uv).rgb+.41*texture(farTex,uv).rgb+.52*texture(hazeTex,uv).rgb;
+  vec2 offset=vec2(.81,.67)*(uv*2.-1.);
+  float lens=max(.25,1.-.28*sq(dot(offset,offset)));
+  vec3 d=max(vec3(0.),(core+.32*fog)*lens/exposure);
+  float grainValue=fract(52.982*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))))-.5;
+  frag=vec4(film(d)+grainValue*.011,1.);
+}`;
+
+// Instanced curves and sprites read a single dynamic note texture. The link
+// buffer stays resident across seeks. All styles share the same HDR resolve.
+function physicsGPU(gl,canvas,frame,model,name,resources){
+  const {pipeline,texture,target,release,arrays,buffers,textures,targets,floatOK}=resources;
+  const empty=gl.createVertexArray(),lines=gl.createVertexArray(),buffer=gl.createBuffer();
+  arrays.push(empty,lines);buffers.push(buffer);
+  gl.bindVertexArray(lines);gl.bindBuffer(gl.ARRAY_BUFFER,buffer);
+  gl.enableVertexAttribArray(0);gl.vertexAttribPointer(0,4,gl.FLOAT,false,0,0);
+  gl.vertexAttribDivisor(0,1);
+  const records=texture(1,1,gl.RGBA32F,gl.FLOAT,null,false);
+  textures.push(records);
+  const down=pipeline(quad,shrink),final=pipeline(quad,model().style.finish||physicsFinish);
+  const exposure=floatOK?1:.23;
+  let high,scale,viewport;
+  function uploadGraph(){
+    const {links,data}=model();
+    gl.bindBuffer(gl.ARRAY_BUFFER,buffer);gl.bufferData(gl.ARRAY_BUFFER,links,gl.STATIC_DRAW);
+    gl.bindTexture(gl.TEXTURE_2D,records);
+    gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA32F,512,data.length/2048,0,gl.RGBA,gl.FLOAT,null);
+  }
+  uploadGraph();
+  function resize(quality){
+    high=quality==='high';
+    for(const t of targets){gl.deleteTexture(t.tex);gl.deleteFramebuffer(t.fb);}
+    targets.length=0;
+    const factor=high?clamp(2048/Math.max(canvas.width,canvas.height),1,2):1;
+    const w=Math.round(canvas.width*factor),h=Math.round(canvas.height*factor);
+    for(let i=0;i<=4;i++)targets.push(target(Math.max(1,w>>i),Math.max(1,h>>i)));
+    scale=h/1080;viewport=[1080*canvas.width/canvas.height,1080];
+  }
+  function bind(u,name,tex,index){
+    gl.activeTexture(gl.TEXTURE0+index);gl.bindTexture(gl.TEXTURE_2D,tex);
+    gl.uniform1i(u[name],index);
+  }
+  function use(shader){
+    gl.useProgram(shader.prog);
+    const u=shader.map;
+    if(u.records)bind(u,'records',records,0);
+    if(u.viewport)gl.uniform2fv(u.viewport,viewport);
+    if(u.exposure)gl.uniform1f(u.exposure,exposure);
+    if(u.scale)gl.uniform1f(u.scale,scale);
+    if(u.time)gl.uniform1f(u.time,frame.t);
+    return u;
+  }
+  function draw(shader,mode,n,steps=1,edges=false){
+    if(!n)return;
+    const u=use(shader);
+    if(u.steps)gl.uniform1f(u.steps,steps-(mode===gl.LINE_STRIP?1:0));
+    gl.bindVertexArray(edges?lines:empty);
+    gl.drawArraysInstanced(mode,0,steps,n);
+  }
+  const program=(v,f=physicsLine)=>pipeline(physicsHead+v,f);
+  const render=model().style.gpu({gl,program,draw,model,frame});
+  function outputTo(t){
+    gl.bindFramebuffer(gl.FRAMEBUFFER,t?.fb??null);
+    gl.viewport(0,0,t?.w??canvas.width,t?.h??canvas.height);
+  }
+  function paint(){
+    gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,records);
+    gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,512,Math.ceil(frame.count/128),gl.RGBA,gl.FLOAT,model().data);
+    outputTo(targets[0]);
+    gl.clearColor(0,0,0,0);gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.enable(gl.BLEND);gl.blendFunc(gl.ONE,gl.ONE);
+    render(high);
+    gl.disable(gl.BLEND);gl.bindVertexArray(empty);
+    const u=use(down);
+    for(let i=1;i<targets.length;i++){
+      const prev=targets[i-1];
+      outputTo(targets[i]);bind(u,'image',prev.tex,0);
+      gl.uniform2f(u.texel,1/prev.w,1/prev.h);gl.drawArrays(gl.TRIANGLES,0,3);
+    }
+    outputTo(null);
+    const out=use(final);
+    for(const [i,key] of ['sceneTex','nearTex','farTex','hazeTex'].entries())bind(out,key,targets[[0,1,2,4][i]].tex,i);
+    gl.drawArrays(gl.TRIANGLES,0,3);
+  }
+  return {resize,paint,release,uploadGraph,mode:'WebGL2 '+name};
+}
+
+// src/modes.js
+// Sweep one closed string per note along a moving folder spine. Keep the
+// zero-angle point in JS so links, hit testing and the GPU agree exactly.
+function normalModes(notes,hubs){
+  const {sin,cos,sqrt,PI,min,max}=Math;
+  const core=hubs.filter(g=>!g.ring);
+  for(const n of notes)n.harmonic=3+n.length%4;
+  const size=clamp(sqrt(7/max(1,core.length)),.26,1.65);
+  const largest=max(1,...core.map(g=>g.size));
+  function project(notes,hubs,data,frame,{W,H,pad,ox,oy},view,links){
+    const scale=min((W-pad)/1920,1.04);
+    const fit=clamp((W-pad)/1220,.38,1);
+    for(const [j,g] of hubs.entries()){
+      // A central group can carry a longer fold across the open space.
+      const central=Math.exp(-(g.x*g.x+g.y*g.y)/28500);
+      g.width=(1+.64*central)*size*clamp(sqrt(g.size/largest),.28,1);
+      g.angle=j*2.39+.65+view.r[2]+.16*sin(frame.t*.24+j);
+      g.seed=j*1.72;
+    }
+    const density=min(1,1500/max(1,frame.count));
+    for(let i=0;i<frame.count;i++){
+      const n=notes[i],g=n.hub,k=i*16,u=n.u;
+      const phase=g.seed+u*2*PI+frame.t*.49;
+      const x=(u-.5)*555,y=52*sin(2*PI*u+g.seed)+16*sin(phase);
+      const a=g.angle+Math.atan(.59*cos(2*PI*u+g.seed)+.19*cos(phase));
+      const ax=cos(a),ay=sin(a);
+      let cx=1.76*g.x/fit+g.width*(x*cos(g.angle)-y*sin(g.angle))+.015*(n.px-g.x);
+      let cy=1.08*g.y+g.width*(x*sin(g.angle)+y*cos(g.angle))+.015*(n.py-g.y);
+      let radius=129*g.width*(.23+.82*sin(u*PI)**1.37)*(.93+.19*sin(phase*2+.32))*(.963+.00033*n.length);
+      const twist=u*3.65+g.seed+frame.t*.23;
+      if(n.ring){cx=n.px*1.4;cy=n.py*.86;radius=3+n.phase;}
+      cx=ox+scale*cx;
+      cy=oy+scale*cy;
+      radius*=scale*sqrt(n.grow);
+      const osc=(.009+.033*n.hit+.075*n.hot)*sin(frame.t*(1.9+.014*n.length+.13*n.degreeNow)+n.phase)+.045*n.drive;
+      const r=radius*(1+.29*cos(phase)-.10*sin(phase)+osc*cos(phase*1.7));
+      const h=r*(.69*sin(twist)+.28*sin(2*twist+phase)),v=r*cos(twist);
+      const depth=.5+.5*cos(u*5+g.seed+frame.t*.25);
+      data[k]=cx+ax*h-ay*v;data[k+1]=cy+ay*h+ax*v;
+      data[k+2]=n.ring?1.15:1.52;
+      data[k+4]=cx;data[k+5]=cy;data[k+6]=ax;data[k+7]=ay;
+      data[k+8]=radius;data[k+9]=phase;data[k+10]=twist;data[k+11]=osc;
+      n.gain=density*(.23+.153*n.degreeNow+1.94*n.hot+.79*n.hit)*n.grow*(n.ring?.35:.54+.77*depth);
+      n.pullX=n.pullY=0;
+    }
+    // A folded string can face away from its particle. Pull the visible
+    // attachments together, including on the far side of the fold.
+    for(let i=frame.links-1;i>=0;i--){
+      const age=frame.t-links[4*i+2];
+      if(age>=1.6)break;
+      const a=links[4*i],b=links[4*i+1];
+      const dx=data[16*b]-data[16*a],dy=data[16*b+1]-data[16*a+1];
+      const k=sin(age*PI/1.6)*Math.exp(-1.3*age)*min(.37,scale*64/(1+Math.hypot(dx,dy)));
+      notes[a].pullX+=dx*k;notes[b].pullX-=dx*k;
+      notes[a].pullY+=dy*k;notes[b].pullY-=dy*k;
+    }
+    for(let i=0;i<frame.count;i++){
+      const n=notes[i],k=i*16;
+      const dx=40*Math.tanh(n.pullX/40),dy=40*Math.tanh(n.pullY/40);
+      data[k]+=dx;data[k+1]+=dy;data[k+4]+=dx;data[k+5]+=dy;
+    }
+  }
+  function gpu({gl,program,draw,frame}){
+    const strings=program(modesLoop),curves=program(modesLink),dots=program(modesPoint,modesGlow);
+    return high=>{
+      draw(strings,gl.LINE_STRIP,frame.count,high?145:49);
+      draw(curves,gl.LINE_STRIP,frame.links,high?37:11,true);
+      draw(dots,gl.POINTS,frame.count);
+    };
+  }
+  return {project,gpu};
+}
+
+const modesLoop=`
+out vec3 light;
+void main(){
+  int i=gl_InstanceID;
+  vec4 p=record(i,0),b=record(i,1),c=record(i,2),meta=record(i,3);
+  float v=2.*PI*float(gl_VertexID)/steps,angle=v+c.z,phase=c.y;
+  float mode=meta.z;
+  float r=c.x*(1.+.29*cos(3.*v+phase)+.10*sin(2.*v-phase)+c.w*cos(mode*v+phase*1.7));
+  float dr=c.x*(-.87*sin(3.*v+phase)+.20*cos(2.*v-phase)-c.w*mode*sin(mode*v+phase*1.7));
+  vec2 a=b.zw,n=vec2(-a.y,a.x);
+  vec2 shape=n*cos(angle)+a*(.69*sin(angle)+.28*sin(2.*angle+phase));
+  vec2 tangent=shape*dr+r*(-n*sin(angle)+a*(.69*cos(angle)+.56*cos(2.*angle+phase)));
+  float z=.5+.5*sin(angle+.82);
+  float spec=pow(abs(dot(tangent,vec2(.87,-.493)))/max(.001,length(tangent)),18.);
+  vec3 color=mix(vec3(.041,.223,.39),tint(meta.x,vec3(.09,.89,.755)),.92*z);
+  color=mix(color,vec3(.89,.988,.956),spec*.67+.25*z);
+  light=color*(.079+.465*z*z+.53*spec)*p.w*meta.w*exposure*scale;
+  gl_Position=position(b.xy+shape*r);
+}`;
+const modesLink=`
+layout(location=0) in vec4 edge;
+out vec3 light;
+void main(){
+  int a=int(edge.x),b=int(edge.y);
+  vec4 p=record(a,0),q=record(b,0),s=record(a,1),t=record(b,1);
+  float age=time-edge.z,grow=smoothstep(0.,.48,age);
+  float u=grow*float(gl_VertexID)/steps;
+  float span=(q.x-p.x)*(.18+.07*edge.w);
+  vec2 c=mix(s.xy,p.xy,.23)+s.zw*span,d=mix(t.xy,q.xy,.23)-t.zw*span;
+  float pulse=exp(-sq((u-grow)*12.)-age*3.)*3.5;
+  float h=hash1(uint(gl_InstanceID)+11u);
+  light=mix(vec3(.09,.89,.755),vec3(.89,.988,.956),h)*
+    ((.053-.014*edge.w)*(.24+2.*h*h)+pulse)*grow*max(p.w,q.w)*exposure*scale;
+  gl_Position=position(bezier(p.xy,c,d,q.xy,u));
+}`;
+const modesPoint=`
+out vec3 light;
+out float hollow;
+void main(){
+  vec4 p=record(gl_InstanceID,0),meta=record(gl_InstanceID,3);
+  light=tint(meta.x,vec3(.89,.988,.956))*p.w*meta.w*exposure;
+  hollow=meta.y;
+  gl_PointSize=max(4.,p.z*10.*scale);
+  gl_Position=position(p.xy);
+}`;
+const modesGlow=`
+in vec3 light;
+in float hollow;
+void main(){
+  float d=length(gl_PointCoord-.5)*10.;
+  float hit=hollow>.5?exp(-sq((d-1.42)*2.8)):exp(-d*d);
+  frag=vec4(light*(1.97*hit+vec3(.02,.076,.067)*exp(-d*d*.115)),1.);
+}`;
+
 // src/renderer.js
 // Adapted from the supplied WebGL2 scene. Every instance owns its canvas and GPU state.
 function makeScene(canvas, graph, quality, style, force2D=false, exportSize=null) {
   if(style==='flat')return makeFlatScene(canvas,graph,quality,exportSize);
   const planar=planarStyle(style),stars=style==='constellation',quiet=style!=='wow';
+  const physics=physicsStyles[style];
+  let model;
   let panX=0,panY=0;
   let edges,events,poses,colors,sample,spacing,bounds,energy;
   const H=1080, focal=1530, TAU=2*Math.PI;
@@ -1491,6 +1812,7 @@ function makeScene(canvas, graph, quality, style, force2D=false, exportSize=null
     const linear=groups.map(g=>g.color.slice(1).match(/../g).map(x=>max(.012,pow(parseInt(x,16)/255,quiet?1:1.8))));
     for(const [i,n] of events.entries()){
       n.hex=groups[n.category].color;
+      n.custom=groups[n.category].custom;
       colors.set(linear[n.category],i*4);
     }
     engine?.recolor?.();
@@ -1514,6 +1836,7 @@ function makeScene(canvas, graph, quality, style, force2D=false, exportSize=null
     sample=motionTrack(next,3,style);
     spacing=screenSpacing(events.length);
     energy=new Float32Array(events.length);
+    if(physics)model=physicsModel(events,edges,next.groups,physics);
     bufferSeed=state;
     engine?.uploadGraph?.();
     setColors(next.groups);
@@ -1529,7 +1852,7 @@ function makeScene(canvas, graph, quality, style, force2D=false, exportSize=null
       count++;
     }
     bounds=sample(t,count);
-    for(let i=0;i<count;i++)for(let d=0;d<3;d++)poses[4*i+d]=.004*bounds.coords[i*3+d];
+    if(!physics)for(let i=0;i<count;i++)for(let d=0;d<3;d++)poses[4*i+d]=.004*bounds.coords[i*3+d];
     while(links<edges.length && events[edges[links][1]].linkT<=t) links++;
     if(!quiet){
       energy.fill(0,0,count);
@@ -1723,6 +2046,9 @@ function makeScene(canvas, graph, quality, style, force2D=false, exportSize=null
       }
       const info={prog,map};return info;
     }
+    let targets=[],w,h,high,skyDirty;
+    if(physics)return physicsGPU(gl,canvas,frame,()=>model,style,
+      {pipeline,texture,target,release,arrays,buffers,textures,targets,floatOK});
     const cell=quiet?pipeline(quietNodeVS,stars?starFS:classicFS):pipeline(cellVS,cellFS);
     const strand=quiet?pipeline(quietLinkVS,quietLinkFS):pipeline(fiberVS,fiberFS);
     const fog=quiet&&!stars?pipeline(fogVS,fogFS):null;
@@ -1794,7 +2120,6 @@ function makeScene(canvas, graph, quality, style, force2D=false, exportSize=null
       gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,128,poses.length/512,gl.RED,gl.UNSIGNED_BYTE,influence);
     }
     textures.push(random,positionMap,categories,pigments);
-    let targets=[],w,h,high,skyDirty;
     function release(){
       for(const t of targets){gl.deleteTexture(t.tex);gl.deleteFramebuffer(t.fb);}
       for(const obj of textures)gl.deleteTexture(obj);
@@ -1979,7 +2304,8 @@ function makeScene(canvas, graph, quality, style, force2D=false, exportSize=null
   function place(time) {
     update(time);
     view=camera(time);
-    spaceProjection();
+    if(physics)model.place(frame,bounds,view,spacing,{W,H,ox,oy,pad,selection,focal,quality});
+    else spaceProjection();
     return frame;
   }
   function paint(time){
@@ -1989,11 +2315,11 @@ function makeScene(canvas, graph, quality, style, force2D=false, exportSize=null
   }
   return {place,paint,pick,orbit,resize,dispose,setColors,setGraph,contextLost,contextRestored,
     get mode(){return engine.mode;},
-    cameraState(){return {kind:planar?'ink':'orbit',view,panX,panY,zoom};},
+    cameraState(){return {kind:physics?style:planar?'ink':'orbit',view,panX,panY,zoom};},
     freeze(state,t){
       frozen=null;panX=panY=0;
       if(!state)return;
-      if(state.kind===(planar?'ink':'orbit')){
+      if(state.kind===(physics?style:planar?'ink':'orbit')){
         frozen=state;panX=state.panX;panY=state.panY;
       }else{
         place(t);frozen={view};

@@ -6,6 +6,7 @@ const {once}=require('node:events');
 const fs=require('node:fs');
 const run=require('./browser.cjs');
 const fps=24,seconds=8;
+const physics=['modes'];
 
 async function film(name,draw){
   const ff=spawn('ffmpeg',['-hide_banner','-loglevel','error','-y','-f','image2pipe','-c:v','mjpeg',
@@ -94,7 +95,7 @@ function detail(){
   return best;
 }
 async function record(page,seek){
-  for(const style of ['classic','flat','constellation','ink','wow']){
+  for(const style of ['classic','flat','constellation','ink','wow',...physics]){
     if(process.env.ONLY_STYLE && ![style,style==='flat'?'detail':''].includes(process.env.ONLY_STYLE))continue;
     await page.selectOption('.bt-style',style);
     await page.waitForFunction(s=>view.player.style===s,style);
@@ -110,10 +111,17 @@ async function record(page,seek){
     }
     if(['classic','flat'].includes(style))await page.screenshot({path:'docs/media/'+style+'.png'});
     await page.evaluate(style=>{
-      window.surface=exportSurface(document,view.player.graph,style,720,{titles:true},plugin.tr);
+      window.surface=exportSurface(document,view.player.graph,style,720,physicsStyles[style]?{titles:true,names:true,date:true,counts:true,legend:true,axis:true}:{titles:true},plugin.tr);
     },style);
     try{
-      await film(style,t=>page.evaluate(t=>surface.seek(24+t).toDataURL('image/jpeg',.97),t));
+      if(physics.includes(style)){
+        for(const [label,t] of [['mid',29],['final',60]]){
+          const jpg=await page.evaluate(t=>surface.seek(t).toDataURL('image/jpeg',.97),t);
+          fs.writeFileSync('docs/styles/'+style+'-'+label+'.jpg',Buffer.from(jpg.split(',')[1],'base64'));
+        }
+      }
+      const start=physics.includes(style)?34:24;
+      await film(style,t=>page.evaluate(t=>surface.seek(t).toDataURL('image/jpeg',.97),start+t));
     }finally{await page.evaluate(()=>surface.close());}
   }
 }

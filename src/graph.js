@@ -98,7 +98,9 @@ async function readGraph(app, settings, memo=new WeakMap(), cancelled=()=>false)
       const info = classify(file, meta, settings, excluded);
       if (!info) continue;
       const stamp = await dateOf(vault, file, meta, keys, today, memo);
-      nodes.push({...info, ...stamp, path:file.path, title:file.basename, degree:0, source:-1});
+      // Approximate body length from metadata without reading every dated file.
+      const bytes=Math.max(0,(file.stat.size??0)-(meta.frontmatterPosition?.end?.offset??0));
+      nodes.push({...info, ...stamp, bytes, path:file.path, title:file.basename, degree:0, source:-1});
     }
   }
   await Promise.all(Array.from({length:8}, readBatch));
@@ -168,7 +170,7 @@ function graphHash({nodes,edges},settings){
   string(settings.language);string(settings.groupBy);string(settings.quality);
   add(settings.duration);add(nodes.length);add(edges.length);
   for(const n of nodes){
-    string(n.path);string(n.date);string(n.group);string(n.sub);add(+n.approx);
+    string(n.path);string(n.date);string(n.group);string(n.sub);add(+n.approx);add(n.bytes);
   }
   for(const [a,b] of edges){add(a);add(b);}
   return hash>>>0;

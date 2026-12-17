@@ -29,7 +29,7 @@ function mockObsidian() {
   }
   class TFile {
     constructor(path,body='',meta={},ctime=Date.now()){
-      Object.assign(this,{path,body,meta,stat:{ctime,mtime:ctime},basename:path.split('/').pop().slice(0,-3)});
+      Object.assign(this,{path,body,meta,stat:{ctime,mtime:ctime,size:new TextEncoder().encode(body).length},basename:path.split('/').pop().slice(0,-3)});
     }
   }
   function setIcon(b,name){

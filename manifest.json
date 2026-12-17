@@ -1,7 +1,7 @@
 {
   "id": "brain-timelapse",
   "name": "Brain timelapse",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "minAppVersion": "1.5.0",
   "description": "Watch your notes and links grow over time in an interactive 2D or 3D graph.",
   "author": "ferbiy",

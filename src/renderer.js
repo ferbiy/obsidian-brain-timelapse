@@ -2,6 +2,8 @@
 function makeScene(canvas, graph, quality, style, force2D=false, exportSize=null) {
   if(style==='flat')return makeFlatScene(canvas,graph,quality,exportSize);
   const planar=planarStyle(style),stars=style==='constellation',quiet=style!=='wow';
+  const physics=physicsStyles[style];
+  let model;
   let panX=0,panY=0;
   let edges,events,poses,colors,sample,spacing,bounds,energy;
   const H=1080, focal=1530, TAU=2*Math.PI;
@@ -21,6 +23,7 @@ function makeScene(canvas, graph, quality, style, force2D=false, exportSize=null
     const linear=groups.map(g=>g.color.slice(1).match(/../g).map(x=>max(.012,pow(parseInt(x,16)/255,quiet?1:1.8))));
     for(const [i,n] of events.entries()){
       n.hex=groups[n.category].color;
+      n.custom=groups[n.category].custom;
       colors.set(linear[n.category],i*4);
     }
     engine?.recolor?.();
@@ -44,6 +47,7 @@ function makeScene(canvas, graph, quality, style, force2D=false, exportSize=null
     sample=motionTrack(next,3,style);
     spacing=screenSpacing(events.length);
     energy=new Float32Array(events.length);
+    if(physics)model=physicsModel(events,edges,next.groups,physics);
     bufferSeed=state;
     engine?.uploadGraph?.();
     setColors(next.groups);
@@ -59,7 +63,7 @@ function makeScene(canvas, graph, quality, style, force2D=false, exportSize=null
       count++;
     }
     bounds=sample(t,count);
-    for(let i=0;i<count;i++)for(let d=0;d<3;d++)poses[4*i+d]=.004*bounds.coords[i*3+d];
+    if(!physics)for(let i=0;i<count;i++)for(let d=0;d<3;d++)poses[4*i+d]=.004*bounds.coords[i*3+d];
     while(links<edges.length && events[edges[links][1]].linkT<=t) links++;
     if(!quiet){
       energy.fill(0,0,count);
@@ -253,6 +257,9 @@ function makeScene(canvas, graph, quality, style, force2D=false, exportSize=null
       }
       const info={prog,map};return info;
     }
+    let targets=[],w,h,high,skyDirty;
+    if(physics)return physicsGPU(gl,canvas,frame,()=>model,style,
+      {pipeline,texture,target,release,arrays,buffers,textures,targets,floatOK});
     const cell=quiet?pipeline(quietNodeVS,stars?starFS:classicFS):pipeline(cellVS,cellFS);
     const strand=quiet?pipeline(quietLinkVS,quietLinkFS):pipeline(fiberVS,fiberFS);
     const fog=quiet&&!stars?pipeline(fogVS,fogFS):null;
@@ -324,7 +331,6 @@ function makeScene(canvas, graph, quality, style, force2D=false, exportSize=null
       gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,128,poses.length/512,gl.RED,gl.UNSIGNED_BYTE,influence);
     }
     textures.push(random,positionMap,categories,pigments);
-    let targets=[],w,h,high,skyDirty;
     function release(){
       for(const t of targets){gl.deleteTexture(t.tex);gl.deleteFramebuffer(t.fb);}
       for(const obj of textures)gl.deleteTexture(obj);
@@ -509,7 +515,8 @@ function makeScene(canvas, graph, quality, style, force2D=false, exportSize=null
   function place(time) {
     update(time);
     view=camera(time);
-    spaceProjection();
+    if(physics)model.place(frame,bounds,view,spacing,{W,H,ox,oy,pad,selection,focal,quality});
+    else spaceProjection();
     return frame;
   }
   function paint(time){
@@ -519,11 +526,11 @@ function makeScene(canvas, graph, quality, style, force2D=false, exportSize=null
   }
   return {place,paint,pick,orbit,resize,dispose,setColors,setGraph,contextLost,contextRestored,
     get mode(){return engine.mode;},
-    cameraState(){return {kind:planar?'ink':'orbit',view,panX,panY,zoom};},
+    cameraState(){return {kind:physics?style:planar?'ink':'orbit',view,panX,panY,zoom};},
     freeze(state,t){
       frozen=null;panX=panY=0;
       if(!state)return;
-      if(state.kind===(planar?'ink':'orbit')){
+      if(state.kind===(physics?style:planar?'ink':'orbit')){
         frozen=state;panX=state.panX;panY=state.panY;
       }else{
         place(t);frozen={view};
