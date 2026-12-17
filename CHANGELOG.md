@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.0 (unreleased)
+## 0.1.0
 
 - Added an animated graph tab for desktop Obsidian with playback, seeking, orbit, zoom and note opening.
 - Added five styles with Classic as the default. Switch to Flat, Constellation, Ink or Wow in the tab or settings without restarting playback.

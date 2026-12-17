@@ -1,0 +1,33 @@
+name: Release
+
+# Push a tag equal to the manifest version (for example 0.2.0, no "v" prefix, as Obsidian requires).
+# The workflow checks the versions and publishes a release with main.js, manifest.json and styles.css.
+on:
+  push:
+    tags: ["*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check versions
+        run: |
+          tag="${GITHUB_REF_NAME}"
+          manifest=$(node -p "require('./manifest.json').version")
+          test "$tag" = "$manifest" || { echo "Tag $tag differs from manifest version $manifest"; exit 1; }
+          node -e "const v=require('./versions.json'); if(!v['$tag']) { console.error('versions.json lacks $tag'); process.exit(1) }"
+          node --check main.js
+      - name: Release notes from CHANGELOG
+        run: |
+          awk -v v="$GITHUB_REF_NAME" '$0 ~ "^## "v"( |$)" {on=1; next} /^## / {on=0} on' CHANGELOG.md > notes.md
+          test -s notes.md || echo "See CHANGELOG.md." > notes.md
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" main.js manifest.json styles.css \
+            --title "$GITHUB_REF_NAME" --notes-file notes.md

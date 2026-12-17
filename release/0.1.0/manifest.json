@@ -4,6 +4,7 @@
   "version": "0.1.0",
   "minAppVersion": "1.5.0",
   "description": "Watch your notes and links grow over time in an interactive 2D or 3D graph.",
-  "author": "<AUTHOR>",
+  "author": "ferbiy",
+  "authorUrl": "https://github.com/ferbiy",
   "isDesktopOnly": true
 }
