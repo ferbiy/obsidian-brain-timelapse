@@ -6,7 +6,7 @@ const {once}=require('node:events');
 const fs=require('node:fs');
 const run=require('./browser.cjs');
 const fps=24,seconds=8;
-const physics=['modes','potential'];
+const physics=['modes','potential','collapse'];
 
 async function film(name,draw){
   const ff=spawn('ffmpeg',['-hide_banner','-loglevel','error','-y','-f','image2pipe','-c:v','mjpeg',
@@ -125,10 +125,43 @@ async function record(page,seek){
     }finally{await page.evaluate(()=>surface.close());}
   }
 }
+async function comparison(browser){
+  const files=physics.flatMap(s=>['mid','final'].map(k=>
+    'data:image/jpeg;base64,'+fs.readFileSync('docs/styles/'+s+'-'+k+'.jpg','base64')));
+  const page=await browser.newPage({offline:true});
+  const jpg=await page.evaluate(async files=>{
+    const canvas=document.createElement('canvas'),c=canvas.getContext('2d');
+    canvas.width=1696;canvas.height=1664;
+    c.fillStyle='#080b12';c.fillRect(0,0,canvas.width,canvas.height);
+    function label(name,x,y,font,color){
+      c.font=font+'px system-ui, sans-serif';c.fillStyle=color;c.fillText(name,x,y);
+    }
+    label('Brain timelapse',36,55,'600 32','#eef5fa');
+    label('Synthetic vault   /   1,500 notes',340,54,'400 21','#93a4b9');
+    for(let i=0;i<2;i++)label(i?'Final    /    60 s':'Mid-growth    /    29 s',36+i*824,106,'500 21','#a4b5c9');
+    c.imageSmoothingQuality='high';
+    for(const [row,name] of ['Normal Modes','Potential','Collapse'].entries()){
+      const y=156+row*510;
+      label('0'+(row+1),36,y,'600 21','#75daca');
+      label(name,84,y,'600 26','#f0f4fc');
+      for(let j=0;j<2;j++){
+        const img=new Image();img.src=files[2*row+j];await img.decode();
+        c.drawImage(img,36+j*824,y+16,800,450);
+      }
+    }
+    return canvas.toDataURL('image/jpeg',.96);
+  },files);
+  fs.writeFileSync('docs/styles/physics.jpg',Buffer.from(jpg.split(',')[1],'base64'));
+  await page.close();
+}
+
 (async()=>{
   for(const dir of ['docs/media','docs/motion'])fs.mkdirSync(dir,{recursive:true});
   const browser=await chromium.launch({args:['--use-angle=swiftshader','--enable-unsafe-swiftshader']});
-  try {if(process.env.ONLY_STYLE!=='hero')await run(browser,'test-vault',1500,false,record);}
+  try {
+    if(!['hero','sheet'].includes(process.env.ONLY_STYLE))await run(browser,'test-vault',1500,false,record);
+    if(!process.env.ONLY_STYLE || process.env.ONLY_STYLE==='sheet')await comparison(browser);
+  }
   finally {await browser.close();}
   if(process.env.ONLY_STYLE && !['classic','hero'].includes(process.env.ONLY_STYLE))return;
   for(const rate of [10,9,8]){

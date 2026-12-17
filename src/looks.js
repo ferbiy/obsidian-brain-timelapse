@@ -7,7 +7,8 @@ function styleNames(tr) {
     ink:tr('Ink','Туш'),
     wow:'Wow',
     modes:tr('Normal Modes','Нормальні моди'),
-    potential:tr('Potential','Потенціал')
+    potential:tr('Potential','Потенціал'),
+    collapse:tr('Collapse','Колапс')
   };
 }
 const planarStyle=style=>style==='flat'||style==='ink';

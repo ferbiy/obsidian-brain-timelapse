@@ -17,13 +17,22 @@ Run on Obsidian desktop 1.5.0 and a current version. Record the app and installe
 
 ## Styles
 
-1. With fresh settings, expect Classic. Pause halfway and select a group. Use the tab menu to switch through Flat, Constellation, Ink and Wow. Check that the date, counters, time and group selection stay the same. Compare with the [synthetic examples](styles/sheet.jpg).
-2. Try play, pause, slider, legend, hover and opening a note in each style. Pan and center Flat and Ink. Rotate and reset the three orbiting views. Scroll to zoom in all five.
+1. With fresh settings, expect Classic. Pause halfway and select a group. Use the tab menu to switch through Flat, Constellation, Ink, Wow, Normal Modes, Potential and Collapse. Check that the date, counters, time and group selection stay the same. Compare with the [synthetic examples](styles/sheet.jpg).
+2. Try play, pause, slider, legend, hover and opening a note in each style. Pan and center Flat and Ink. Rotate and reset the six orbiting views. Scroll to zoom in all eight.
 3. Switch light and dark themes while paused. Check Flat against the theme background and graph colors, and Ink for dark strokes on light paper or pale strokes on dark paper. Check that a custom group color stays selected in every style.
 4. Change **Style** in plugin settings while playing. Check that playback continues, the tab selector updates and reopening the vault remembers the choice.
 5. In Flat, check for compact groups, springy arrivals and a sparse outer ring. Check that the diagram fits beside the legend and above the controls after centering and resizing. Hover a note, then a group in the legend. Related links should stand out and unrelated notes should dim. Move away to restore the previous selection. Check that new links briefly brighten and fade.
 6. In each style, check that the camera follows growing groups and links tug on existing notes. Pause at 26 seconds, jump forward and backward, then return to 26 seconds without changing the camera. The positions should match. Watch the [link close-up](motion/link-pull.mp4) for a comparison. Expect groups to move together as links form. Check that the core fills the pane and dots stay distinct. Compare Classic’s float, Constellation’s twinkle, Ink’s drawn strokes and Wow’s pulses.
 7. Switch between Classic and Flat after adding a linked note. Verify that both `positions` and `flatPositions` in plugin data catch up on use, that a rename or deletion affects both, and that reopening Flat reuses its positions.
+
+## Physics styles and real GPU performance
+
+1. Compare [mid-growth and final frames](styles/physics.jpg) on the generated vault. In Normal Modes, follow a bright attachment as the connected strings quiver together. In Potential, check that amber points stay on the grid and new links climb the slope. In Collapse, look for a bright front moving along a filament and new halos contracting. The shapes can overlap. Click the attachment or core to open its note.
+2. Select a group and change its color. Switch from folders to tags, rename a note and add a link between groups. Confirm that selection, hover and the updated scene still agree. Check Ukrainian labels and try a small split pane.
+3. Use disposable graphs of 2,000 notes with 4,000 links and 10,000 notes with 20,000 links. For the browser benchmark’s connectivity, put note number i in group i modulo 8, with links to i + 8 and i + 29 modulo the note count. Give all notes the same date. Use a plugged-in laptop with hardware acceleration, record the GPU, OS, desktop installer, viewport and device pixel ratio, and confirm the WebGL renderer is hardware-backed.
+4. Use a 1440 × 900 pane at 1×. Warm up one playback. Choose **High** explicitly for 2,000 notes and **Low** for 10,000. Record the last 15 seconds of playback three times in the developer tools Performance panel. Report median FPS, 95th-percentile frame time and stalls by style. Target 60 fps at 2,000 notes and responsive scrubbing and orbit at 10,000. Check Auto separately for quality reduction.
+5. Seek backward, resize, detach the tab, switch themes, then close and reopen the graph. Look for clipped controls, stuck or missing particles and growing GPU memory after repeated switches. Try a machine with WebGL disabled to check the simplified point-and-link view.
+6. In each new style export a short 720p Share-safe video and a 1080p frozen view after orbiting. Compare the preview against the downloaded video. Check anonymized names and hidden titles, then hide every overlay and check for stray text. Repeat at 4K if supported.
 
 ## Video export
 

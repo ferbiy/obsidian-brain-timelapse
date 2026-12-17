@@ -2,7 +2,7 @@
 
 The release contains project JavaScript, GLSL and CSS under the repository's MIT license. The renderer, shaders, controls and force layout adapt the scene source supplied by the project owner. No private vault data, soundtrack, Three.js distribution, fonts or external assets are included. Before publication the owner should confirm the supplied source can be distributed under MIT.
 
-Classic adapts the supplied point and link effects directly to WebGL2. The skies, stars and paper texture are generated locally. The five styles add no third-party dependencies.
+Classic adapts the supplied point and link effects directly to WebGL2. The skies, stars and paper texture are generated locally. Normal Modes, Potential and Collapse adapt the supplied studio studies into WebGL2 shaders and live projections. All group locations come from the plugin’s layout. The studio executable, reference graph and rendered frames are excluded. The eight styles add no third-party dependencies.
 
 The MP4 and WebM muxers in `src/mux.js` were written for this project and are bundled under the repository’s MIT license. Obsidian’s desktop runtime supplies WebCodecs and the available H.264 and VP9 encoders. No codec binaries or external muxer packages are distributed.
 

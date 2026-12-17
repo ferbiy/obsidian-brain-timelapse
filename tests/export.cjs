@@ -3,6 +3,7 @@ const fs=require('node:fs');
 const {execFileSync}=require('node:child_process');
 const {chromium}=require(process.env.PLAYWRIGHT_PATH||'playwright');
 const run=require('./browser.cjs');
+const media=!process.argv.includes('--no-media');
 
 function verify(file,height,seconds,fps,ext){
   const info=JSON.parse(execFileSync('ffprobe',['-v','error','-count_frames','-show_streams','-show_format','-of','json',file]));
@@ -51,8 +52,8 @@ async function checkExport(page,seek){
   await ready();
   await page.mouse.move(1,1);
   await page.evaluate(()=>document.activeElement.blur());
-  await page.screenshot({path:'docs/media/export.png'});
-  await page.locator('.bt-preview').screenshot({path:'docs/media/export-preview.png'});
+  if(media)await page.screenshot({path:'docs/media/export.png'});
+  if(media)await page.locator('.bt-preview').screenshot({path:'docs/media/export-preview.png'});
   checkHidden(await labels());
   await click('out-names');
   await click('out-titles');
@@ -73,7 +74,7 @@ async function checkExport(page,seek){
   assert.equal(await page.locator('.bt-start').isDisabled(),true);
   await page.fill('.bt-out-to','2025-11-30');
   await select('camera','frozen');await select('fps','60');
-  for(const style of ['flat','ink','wow','constellation','classic']){
+  for(const style of ['flat','ink','wow','constellation','modes','potential','collapse','classic']){
     await select('style',style);await ready();
     assert.ok(await page.evaluate(()=>view.exportDialog.plan.options.range[0]>0 && view.exportDialog.plan.options.range[1]<60));
     assert.equal(await page.inputValue('.bt-style'),'classic');
@@ -88,25 +89,34 @@ async function checkExport(page,seek){
   await ready();
   await page.fill('.bt-out-seconds','3');await select('height','720');
   await ready();await labels();
-  async function download(height,seconds){
+  async function download(height,seconds,sample=false){
     const waiting=page.waitForEvent('download');
     const start=performance.now();
     await click('start');
     const item=await waiting;
     const time=(performance.now()-start)/1000;
     const ext=item.suggestedFilename().split('.').pop();
-    const file=height===720?'docs/export/sample.'+ext:await item.path();
-    if(height===720)await item.saveAs(file);
+    const file=sample?'docs/export/sample.'+ext:await item.path();
+    if(sample)await item.saveAs(file);
     console.log(height,(30*seconds/time).toFixed(2),'frames/s');
     verify(file,height,seconds,30,ext);
     await ready();
   }
-  await download(720,3);
+  await download(720,3,media);
   const movieText=await labels();
   checkHidden(movieText);
   assert.equal(movieText.filter(t=>t==='Group 1').length,90);
   assert.ok(await page.evaluate(text=>view.player.graph.nodes.every(n=>!text.includes(n.title)),movieText));
-  await select('height','1080');await page.fill('.bt-out-seconds','1');await ready();
+  await page.fill('.bt-out-seconds','1');
+  for(const style of ['modes','potential','collapse']){
+    await select('style',style);await ready();await labels();
+    await download(720,1);
+    const text=await labels();
+    checkHidden(text);
+    assert.equal(text.filter(t=>t==='Group 1').length,30);
+    assert.ok(await page.evaluate(text=>view.player.graph.nodes.every(n=>!text.includes(n.title)),text));
+  }
+  await select('style','classic');await select('height','1080');await ready();
   await download(1080,1);
   if(process.env.TEST_4K && await page.locator('.bt-out-height option[value="2160"]').count()){
     await select('height','2160');await ready();await download(2160,1);

@@ -1,6 +1,6 @@
 // Special projections of the shared motion track. Rebuild only on a graph
 // change. Every pose and every damped impulse is a function of timeline time.
-const physicsStyles={modes:normalModes,potential:potentialWells};
+const physicsStyles={modes:normalModes,potential:potentialWells,collapse:cosmicWeb};
 
 function physicsModel(notes,edges,groups,makeStyle){
   const hubs=groups.map(g=>({size:g.size,rank:0}));
@@ -90,22 +90,23 @@ const physicsLine=`
 in vec3 light;
 void main(){frag=vec4(light,1.);}
 `;
-const physicsFinish=`
+function physicsResolve(film,bloom='.32'){return `
 in vec2 uv;
 uniform sampler2D sceneTex, nearTex, farTex, hazeTex;
 uniform float exposure;
-vec3 film(vec3 d){
-  return vec3(.012,.020,.031)+pow(1.-exp(-d),vec3(.71));
-}
+${film}
 void main(){
   vec3 core=texture(sceneTex,uv).rgb;
   vec3 fog=.36*texture(nearTex,uv).rgb+.41*texture(farTex,uv).rgb+.52*texture(hazeTex,uv).rgb;
   vec2 offset=vec2(.81,.67)*(uv*2.-1.);
   float lens=max(.25,1.-.28*sq(dot(offset,offset)));
-  vec3 d=max(vec3(0.),(core+.32*fog)*lens/exposure);
+  vec3 d=max(vec3(0.),(core+${bloom}*fog)*lens/exposure);
   float grainValue=fract(52.982*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))))-.5;
   frag=vec4(film(d)+grainValue*.011,1.);
-}`;
+}`;}
+const physicsFinish=physicsResolve(`vec3 film(vec3 d){
+  return vec3(.012,.020,.031)+pow(1.-exp(-d),vec3(.71));
+}`);
 
 // Instanced curves and sprites read a single dynamic note texture. The link
 // buffer stays resident across seeks. All styles share the same HDR resolve.

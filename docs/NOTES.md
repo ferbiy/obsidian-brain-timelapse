@@ -1,12 +1,43 @@
-# 0.3.0 verification notes
+# 0.4.0 verification notes
 
-The installable files are in `release/0.3.0/`. The CommonJS entry point is generated from readable source using only Node built-ins. The plugin reads live Markdown files and resolved links. Plugin data holds settings, path-keyed positions and separate compressed 3D and Flat keyframes.
+The installable files are in `release/0.4.0/`. The CommonJS entry point is generated from readable source using only Node built-ins. The plugin reads live Markdown files and resolved links. Plugin data holds settings, path-keyed positions and separate compressed 3D and Flat keyframes.
+
+## Physics styles
+
+Compare the [paired stills](styles/physics.jpg) or play the eight-second clips for [Normal Modes](motion/modes.mp4), [Potential](motion/potential.mp4) and [Collapse](motion/collapse.mp4). All six stills and three silent clips were drawn by the plugin’s export renderer from the 1,500-note synthetic vault, with every overlay hidden. The stills show 29 and 60 seconds. Each clip starts at 34 seconds and decodes to 192 frames at 1280 × 720, 24 fps.
+
+The original studio studies used compositions set by hand. The plugin measures moving group centers from the same 3D keyframes as Classic. Its live chronology, folder positions and degree counts can differ from the studies. Normal Modes arranges strings in date order around a moving spine. Potential sums local and group masses into a 448 × 384 height field shared by picking, grid and links. Both use a compressed estimate of body length from file size and the end of frontmatter when available. Collapse samples particles along linked groups’ shared routes and colors the accumulated light by density. Its particle seeds depend on the note or link index. Every seek rebuilds the visible state from the clock. Canvas 2D keeps the projected markers and links with a simpler background.
+
+Side-by-side reviews of mid-growth and final frames against the studio stills led to smoother folds, more space between the largest well and its foreground neighbor, and broader cosmic filaments. Frame sequences from each clip were also checked for motion. Small differences in group placement, screen edges and particle detail are expected. Curves, halos and wells deliberately overlap. Use the bright points for picking or select a group in the legend.
+
+### Interaction and motion checks
+
+`node tests/physics.cjs --check` passed in offline Chromium. All three kept the existing worker result, changed with the camera and group selection, recovered after forced WebGL context loss and returned identical image snapshots on repeated seeks and after graph replacement. The 5-note vault also ran with WebGL disabled. At 30 seconds, all 42 sampled note markers in each style picked the expected file. Of 821 projected centers, 821 were inside the tab in Normal Modes and Potential and 819 in Collapse.
+
+To isolate the extra motion that each style adds to the underlying springs, the test held the solver keyframes and camera fixed and removed links from the latest 0.56 seconds. It compared the endpoints of links aged 0.14–0.56 seconds at five points in the animation. The median shift was **14.1 CSS pixels** for Normal Modes, **7.5** for Potential and **9.0** for Collapse at 1440 × 900.
+
+### Throughput and laptop estimate
+
+`node tests/physics.cjs --bench` ran on CPU WebGL2 (SwiftShader). Each row uses two warm-ups and 12 completed frames with a synchronous one-pixel readback per frame near the end. Placement is the mean of 80 additional calls without drawing, including interpolation, projection and any height-field work. The eight-group stress graphs have two links per note. The tab was 1440 × 900 at 1×. High used a 1440 × 900 canvas and a 2048 × 1280 light buffer. Low used 1080 × 675 for both.
+
+| Style | Notes and quality | CPU WebGL fps | Placement ms | Vertices per frame, thousands | Illustrative hardware fps |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Normal Modes | 2,000 High | 3.13 | 1.36 | 440 | 60 |
+| Potential | 2,000 High | 3.82 | 5.83 | 419 | 55–60 |
+| Collapse | 2,000 High | 3.35 | 1.30 | 806 | 47–60 |
+| Normal Modes | 10,000 Low | 1.98 | 4.81 | 720 | 43–60 |
+| Potential | 10,000 Low | 2.55 | 9.19 | 332 | 50–60 |
+| Collapse | 10,000 Low | 1.51 | 6.47 | 470 | 50–60 |
+
+**The 60 fps target still needs a laptop test.** The last column is a conditional budget for a 60 Hz display. It assumes the measured placement time, 4 ms for uploads, rasterization, bloom and compositing, and an effective 50–100 million shader vertices per second. For example, 806,000 vertices at 100 million per second take 8.06 ms, leaving 7.31 ms after 1.30 ms of placement in a 16.67 ms frame. The assumed GPU rates and 4 ms allowance are unmeasured. Overdraw in Collapse, expensive vertex functions, display scaling and power limits can lower throughput considerably. Software WebGL missed the real-time target in every case. See the [hardware test procedure](TEST-IN-OBSIDIAN.md#physics-styles-and-real-gpu-performance).
 
 ## Video export
 
 The [sample](export/sample.webm) was downloaded from the toolbar using the full 1,500-note synthetic timeline, Classic, cinematic camera and Share-safe settings. Offline Chromium used SwiftShader with accelerated video encoding disabled. WebCodecs reported no H.264 encoder here and selected VP9. `ffprobe -count_frames` decoded 90 frames at 1280 × 720, 30 fps, 3.000 seconds, **1,454,016 bytes**. The 720p run processed 5.59 frames/s. A separate 30-frame 1920 × 1080 run processed **2.80 frames/s** from the export click to the download event, including graph rendering, software encoding and muxing. Throughput varies with the device and style.
 
-The browser test recorded every text draw in the [preview](media/export-preview.png) and the sample. It found numbered groups on all 90 frames and no folder names or note titles. Unhiding the labels restored the real synthetic names. Hiding every overlay produced zero text draws. The test exercised the toolbar and command, previewed all five styles, rejected an inverted range, canceled an in-progress job and checked that a 60 fps Flat export wrote exactly one file to an explicitly chosen mock vault folder. Default downloads made zero vault writes.
+The browser test recorded every text draw in the [preview](media/export-preview.png) and the sample. It found numbered groups on all 90 frames and no folder names or note titles. Unhiding the labels restored the real synthetic names. Hiding every overlay produced zero text draws. The test exercised the toolbar and command, previewed all eight styles, rejected an inverted range, canceled an in-progress job and checked that a 60 fps Flat export wrote exactly one file to an explicitly chosen mock vault folder. Default downloads made zero vault writes.
+
+The export check also downloaded one second per physics style in Share-safe mode at 720p. Each VP9 stream decoded to 30 frames. Every frame showed numbered groups, with no synthetic folder names or note titles in any text draw. The measured export rates were 5.89 frames/s for Normal Modes, 6.73 for Potential and 6.41 for Collapse over the full timeline compressed to one second.
 
 The MP4 check remuxed a known synthetic AVC keyframe three times and decoded all three frames with ffprobe. H.264 encoding in Electron, the native download flow, real vault writes and 4K performance remain desktop checks.
 
@@ -28,7 +59,7 @@ A control replay started from identical particles at five points in time, then w
 
 The convex hulls of the core centroids filled 69.9% and 69.8% of their bounding rectangles, with aspect ratios of 1.61 and 1.89. The share of centroid pairs within five degrees of horizontal or vertical was 0% and 14.3%. The largest mean resultant length for fourfold, sixfold and eightfold angles was 0.23 and 0.47, below the 0.65 test limit. A regular lattice would concentrate directions at repeated angles.
 
-## Camera and screen density
+## Camera and screen density for the original five styles
 
 The camera follows smoothed 2.5th to 97.5th percentile core coordinates. A soft projection at the edges keeps outliers on the canvas. `node tests/motion-browser.cjs` samples the default camera at 30 Hz for 60 seconds at 1440 × 900. Screenshots at 27.875 seconds matched byte for byte after different slider jumps and direct seeks in every style. No non-finite projections appeared. The largest displacement between consecutive samples was 23.63 CSS pixels, within the 24-pixel bound.
 
@@ -42,7 +73,7 @@ At 8, 18, 30, 45 and 60 seconds, **0% of projected pairs overlapped** in all sty
 | Ink | 44.3% | 15.8% | 15.79 px / 2.26× | 9.2% | 3.87 px / 2.01× |
 | Wow | 45.1% | 15.8% | 14.88 px / 2.12× | 6.1% | 2.99 px / 2.04× |
 
-At the final frame the vertical span between outermost centers was 71–75% of the full tab height, with room for the toolbar and slider. It was 62–70% at eight seconds when the vault was still sparse. The [style clips](motion/) cover seconds 24–32 at 24 fps. The [hero GIF](media/hero.gif) is five seconds long at 960 × 540 and 5,447,123 bytes.
+At the final frame the vertical span between outermost centers was 71–75% of the full tab height, with room for the toolbar and slider. It was 62–70% at eight seconds when the vault was still sparse. The [original five style clips](motion/) cover seconds 24–32 at 24 fps. The [hero GIF](media/hero.gif) is five seconds long at 960 × 540 and 5,447,123 bytes.
 
 ## Worker and cache
 

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.0
+
+- Added Normal Modes, Potential and Collapse in the graph tab, settings and video export. All three follow the live force layout and support group selection, seeking, camera controls and Share-safe export.
+- Added vibrating strings, a deforming grid of gravitational wells and particle filaments between groups. Each effect responds to new links and has a simpler Canvas 2D fallback.
+- Added eight-second synthetic clips, a side-by-side comparison and offline WebGL and video checks.
+
 ## 0.3.0
 
 - Replaced fixed group positions with a force simulation. New links pull visible notes and their neighbours together, even across groups.

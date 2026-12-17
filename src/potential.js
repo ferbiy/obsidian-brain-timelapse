@@ -55,7 +55,7 @@ function potentialWells(notes,hubs){
     for(const g of hubs){
       if(g.ring || !g.mass || g.size<3)continue;
       const center=exp(-(g.x*g.x+g.y*g.y)/26500);
-      const wide=.85+.45*center;
+      const wide=(.85+.45*center)*clamp(sqrt(g.size/100),.17,1);
       const m=min(1.13,(g.mass*density/223)**.66)*(.71+1.19*center);
       deposit(g.u,g.v,320*wide,53*m);
       deposit(g.u,g.v,201*wide,84*m);

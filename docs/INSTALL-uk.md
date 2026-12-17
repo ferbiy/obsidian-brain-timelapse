@@ -2,7 +2,7 @@
 
 Потрібна версія Obsidian 1.5.0 або новіша для комп’ютера.
 
-1. Скопіюйте папку `release/0.3.0` у `<vault>/.obsidian/plugins/` і перейменуйте її на `brain-timelapse`. Замість `<vault>` підставте шлях до свого сховища.
+1. Скопіюйте папку `release/0.4.0` у `<vault>/.obsidian/plugins/` і перейменуйте її на `brain-timelapse`. Замість `<vault>` підставте шлях до свого сховища.
 2. Перевірте, що в `<vault>/.obsidian/plugins/brain-timelapse/` лежать файли `main.js`, `manifest.json` і `styles.css` без додаткової вкладеної папки.
 3. Перезапустіть Obsidian. Відкрийте **Налаштування → Сторонні плагіни** (Settings → Community plugins), за потреби дозвольте сторонні плагіни й увімкніть **Brain timelapse**.
 4. Натисніть піктограму орбіти на бічній стрічці або виберіть **Open graph timelapse** у палітрі команд.

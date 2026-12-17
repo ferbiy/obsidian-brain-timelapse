@@ -3,7 +3,7 @@
 const {chromium}=require(process.env.PLAYWRIGHT_PATH||'playwright');
 const assert=require('node:assert/strict');
 const run=require('./browser.cjs');
-const styles=['modes','potential'];
+const styles=['modes','potential','collapse'];
 async function check(page,seek){
   for(const style of styles){
     await page.selectOption('.bt-style',style);
@@ -31,21 +31,54 @@ async function check(page,seek){
       scene.reset();
       scene.setGraph(graph);
       const refreshed=image(30);
+      // Keep every solver coordinate fixed and withhold the newest links.
+      // This isolates the styles’ response from the shared layout and camera.
+      const shift=[];
+      for(const t of [18,26,34,42,50]){
+        const count=scene.place(t).links;
+        const stop=graph.edges.findIndex(([,b])=>graph.nodes[b].linkT>t-.56);
+        const ids=new Set();
+        for(const [a,b] of graph.edges.slice(stop,count)){
+          if(t-graph.nodes[b].linkT>.14){ids.add(a);ids.add(b);}
+        }
+        const positions=Array.from(ids,i=>scene.screenPoint(i));
+        scene.setGraph({...graph,edges:graph.edges.slice(0,stop)});
+        scene.place(t);
+        let index=0;
+        for(const i of ids){
+          const [x,y]=scene.screenPoint(i),[u,v]=positions[index++];
+          shift.push(Math.hypot(x-u,y-v));
+        }
+        scene.setGraph(graph);
+      }
+      shift.sort((a,b)=>a-b);
+      const impulse=shift[Math.floor(shift.length/2)];
       const hidden={date:true,legend:true,counts:true,axis:true,titles:true,names:true};
       const surface=exportSurface(document,graph,style,540,hidden,plugin.tr);
       const output=surface.seek(30).toDataURL('image/jpeg',.9);
       surface.seek(12);
       const repeat=surface.seek(30).toDataURL('image/jpeg',.9);
       surface.close();
-      return {style,mode:scene.mode,n,inside,hits,replay:first===again,animated:first!==other,
+      return {style,mode:scene.mode,n,inside,hits,impulse,replay:first===again,animated:first!==other,
         select:first!==selected,orbit:first!==moved,refresh:first===refreshed,
         export:output.length>7500 && output===repeat};
     },style);
     console.log(result);
     assert.equal(result.mode,'WebGL2 '+style);
     for(const k of ['replay','animated','select','orbit','refresh','export'])assert.ok(result[k],style+' '+k);
+    assert.ok(result.impulse>1,'Expected visible link response in '+style);
     assert.ok(result.hits>result.n/25 && result.inside>result.n*.83);
     assert.equal(await page.evaluate(()=>window.workerResponses),1);
+    await page.evaluate(()=>{
+      const gl=document.querySelector('.bt-scene').getContext('webgl2');
+      window.lose=gl.getExtension('WEBGL_lose_context');
+      lose.loseContext();
+    });
+    await page.waitForFunction(()=>view.player.scene.mode==='Canvas 2D');
+    await page.evaluate(()=>lose.restoreContext());
+    await page.waitForFunction(s=>view.player.scene.mode==='WebGL2 '+s,style);
+    await seek(34);
+    assert.equal(await page.locator('.bt-backup').count(),0);
   }
 }
 async function bench(page){
