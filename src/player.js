@@ -36,27 +36,31 @@ function label(el,name) {
 function formatTime(seconds) {
   return Math.floor(seconds/60)+':'+String(Math.floor(seconds%60)).padStart(2,'0');
 }
-function createPlayer(root, graph, settings, openNote, previous={}, force2D=false) {
+function createPlayer(root, graph, settings, openNote, previous={}, changeStyle) {
   const doc=root.ownerDocument, win=doc.defaultView, tr=translator(settings);
-  const duration=settings.duration;
+  const {duration,style}=settings;
+  const planar=planarStyle(style);
+  root.dataset.style=style;
+  let groups=displayGroups(graph.groups,style,root);
   const months=tr('January February March April May June July August September October November December',
     'Січень Лютий Березень Квітень Травень Червень Липень Серпень Вересень Жовтень Листопад Грудень').split(' ');
-  let time=previous.time ?? 60, playing=false, visible=false, intersecting=true;
-  let last=0, raf=0, drag=null, hover=null, disposed=false, selected=-1, slow=0;
+  let time=previous.time ?? 60, playing=false, visible=false;
+  let last=0, raf=0, drag=null, hover=null, disposed=false, selected=groups.findIndex(g=>g.name===previous.highlighted), slow=0;
   let choice=previous.choice ?? settings.quality;
   let quality=choice==='auto' ? (graph.nodes.length>3500?'low':'high') : choice;
   empty(root);
   let canvas=element(root,'canvas','scene');
   let scene;
   try {
-    scene=makeScene(canvas,graph,quality,force2D);
+    scene=makeScene(canvas,{...graph,groups},quality,style);
   } catch {
     canvas.remove();
     canvas=element(root,'canvas','scene');
-    scene=makeScene(canvas,graph,'low',true);
+    scene=makeScene(canvas,{...graph,groups},'low',style,true);
   }
-  let fallback=scene.mode==='Canvas 2D';
-  canvas.setAttribute('aria-label',tr('Drag to orbit, scroll to zoom, click a note to open it','Тягніть для обертання, прокручуйте для масштабу, натисніть на нотатку, щоб відкрити її'));
+  scene.select(selected);
+  let fallback=!planar && scene.mode==='Canvas 2D';
+  canvas.setAttribute('aria-label',planar?tr('Drag to pan, scroll to zoom, click a note to open it','Тягніть для переміщення, прокручуйте для масштабу, натисніть на нотатку, щоб відкрити її'):tr('Drag to orbit, scroll to zoom, click a note to open it','Тягніть для обертання, прокручуйте для масштабу, натисніть на нотатку, щоб відкрити її'));
   const info=element(root,'div','info');
   const year=element(info,'div','year');
   const month=element(info,'div','month');
@@ -75,9 +79,19 @@ function createPlayer(root, graph, settings, openNote, previous={}, force2D=fals
     if(icon)setIcon(b,icon);
     return b;
   }
+  const looks=element(tools,'select','style');
+  label(looks,tr('Style','Стиль'));
+  for(const [key,name] of Object.entries(styleNames(tr)))element(looks,'option',null,name).value=key;
+  looks.value=style;
+  looks.onchange=()=>changeStyle(looks.value);
   const camera=button(tools,'camera',tr('Reset camera','Скинути камеру'),'orbit');
   const cameraText=element(camera,'span');
   function cameraMode(free) {
+    if(planar){
+      cameraText.textContent=tr('Center','По центру');
+      label(camera,tr('Center graph','Центрувати граф'));
+      return;
+    }
     cameraText.textContent=free ? tr('Reset view','Скинути вигляд') : tr('Cinematic','Кінокамера');
     label(camera,free ? tr('Resume cinematic camera','Повернути кінокамеру') : tr('Switch to free orbit','Увімкнути вільне обертання'));
     camera.classList.toggle('bt-free',free);
@@ -86,7 +100,7 @@ function createPlayer(root, graph, settings, openNote, previous={}, force2D=fals
   const select=element(tools,'select','quality');
   label(select,tr('Quality','Якість'));
   function updateQualityMenu(){
-    fallback=scene.mode==='Canvas 2D';
+    fallback=!planar && scene.mode==='Canvas 2D';
     empty(select);
     for(const [key,name] of Object.entries(fallback ? {low:'Canvas 2D'} :
       {auto:tr('Auto','Авто'), high:tr('High','Висока'), low:tr('Low','Низька')})) {
@@ -104,7 +118,7 @@ function createPlayer(root, graph, settings, openNote, previous={}, force2D=fals
   function refreshLegend(){
     empty(entries);
     entries.classList.toggle('bt-filtered',selected>=0);
-    items=graph.groups.map((g,i)=>{
+    items=groups.map((g,i)=>{
       const name=g.name==='(root)'?tr('(root)','(корінь)'):g.name==='(untagged)'?tr('(untagged)','(без тегу)'):g.name;
       const b=button(entries,'group',name);
       b.setAttribute('aria-pressed',String(selected===i));
@@ -230,7 +244,7 @@ function createPlayer(root, graph, settings, openNote, previous={}, force2D=fals
   };
   slider.oninput=()=>{play(false);time=clamp(+slider.value/duration)*60;draw();};
   camera.onclick=()=>{
-    if(camera.classList.contains('bt-free'))reset();
+    if(planar || camera.classList.contains('bt-free'))reset();
     else {scene.orbit(0,0);cameraMode(true);}
     draw();
   };
@@ -281,7 +295,9 @@ function createPlayer(root, graph, settings, openNote, previous={}, force2D=fals
     win.cancelAnimationFrame(raf);
     canvas.removeEventListener('webglcontextlost',contextLost);
     canvas.removeEventListener('webglcontextrestored',contextRestored);
+    themeObserver?.disconnect();
     scene.dispose();
+    delete root.dataset.style;
     empty(root);
   }
   function setGraph(next){
@@ -289,7 +305,8 @@ function createPlayer(root, graph, settings, openNote, previous={}, force2D=fals
     graph=next;
     selected=graph.groups.findIndex(g=>g.name===highlighted);
     scene.select(selected);
-    scene.setGraph(graph);
+    groups=displayGroups(graph.groups,style,root);
+    scene.setGraph({...graph,groups});
     if(choice==='auto' && graph.nodes.length>3500 && quality!=='low'){
       quality='low';
       scene.resize(quality);
@@ -299,15 +316,37 @@ function createPlayer(root, graph, settings, openNote, previous={}, force2D=fals
     draw();
   }
   function recolor(overrides){
-    const groups=graph.groups.map((g,i)=>({
-      ...g, color:validColor(overrides[g.name])?overrides[g.name]:palette(i)
+    const updated=graph.groups.map((g,i)=>({
+      ...g,...groupColor(overrides[g.name],i)
     }));
-    graph={...graph,groups};
+    graph={...graph,groups:updated};
+    refreshColors();
+  }
+  function refreshColors(){
+    groups=displayGroups(graph.groups,style,root);
     items.forEach((b,i)=>b.querySelector('.bt-dot').style.setProperty('--bt-dot',groups[i].color));
     scene.setColors(groups);
     draw();
   }
-  const player={scene,close,setGraph,recolor,setVisible,resize,state:()=>({time,playing,choice,visible})};
+  function themeKey(){
+    const css=win.getComputedStyle(canvas);
+    return [doc.body.classList.contains('theme-dark'),...['--background-primary','--graph-node','--graph-line','--text-muted']
+      .map(token=>css.getPropertyValue(token))].join('/');
+  }
+  let theme=planar?themeKey():null;
+  function refreshTheme(){
+    if(disposed || !planar)return;
+    const key=themeKey();
+    if(key===theme)return;
+    theme=key;
+    scene.refreshTheme();
+    refreshColors();
+  }
+  const themeObserver=planar?new win.MutationObserver(refreshTheme):null;
+  themeObserver?.observe(doc.body,{attributes:true,attributeFilter:['class','style']});
+  themeObserver?.observe(doc.documentElement,{attributes:true,attributeFilter:['class','style']});
+  const player={scene,close,setGraph,recolor,setVisible,resize,refreshTheme,get graph(){return graph;},
+    state:()=>({time,playing,choice,visible,highlighted:graph.groups[selected]?.name})};
   function contextLost(e){
     e.preventDefault();
     if(disposed)return;

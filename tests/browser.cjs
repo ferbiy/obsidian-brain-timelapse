@@ -14,10 +14,10 @@ function stress(count) {
   return {files,resolvedLinks};
 }
 
-async function run(browser,folder,count,fallback=false) {
+async function run(browser,folder,count,fallback=false,compare=null) {
   const page=await browser.newPage({viewport:{width:1440,height:900},offline:true});
   const errors=[];
-  page.on('pageerror',e=>errors.push(String(e)));
+  page.on('pageerror',e=>{errors.push(String(e));console.error(e.message);});
   page.on('console',e=>{if(e.type()==='error'||e.text().includes('INVALID'))errors.push(e.text());});
   page.on('request',req=>{if(/^https?:/.test(req.url()))errors.push('Unexpected request');});
   await page.setContent('<!doctype html><html lang="en"><style>body{margin:0}main{width:100vw;height:100vh}</style><main></main></html>');
@@ -76,6 +76,13 @@ async function run(browser,folder,count,fallback=false) {
     const seek=async seconds=>page.evaluate(seconds=>{
       const s=document.querySelector('.bt-slider');s.value=seconds;s.dispatchEvent(new Event('input'));
     },seconds);
+    if(compare){
+      await compare(page,seek);
+      await page.evaluate(async()=>{await view.onClose();plugin.cleanups.reverse().forEach(fn=>fn());});
+      assert.deepEqual(errors,[]);
+      await page.close();
+      return;
+    }
     if(count===1500){
       assert.equal(await page.locator('.bt-stats strong').last().textContent(),'3,069');
       assert.equal(await page.locator('.bt-group').count(),8);
@@ -145,7 +152,7 @@ async function run(browser,folder,count,fallback=false) {
           style('.bt-legend').backgroundColor];
       });
       assert.deepEqual(themed.slice(0,3),['rgb(16, 32, 48)','rgb(48, 96, 144)','rgb(240, 240, 240)']);
-      assert.match(themed[3],/srgb 1 1 1|255, 255, 255/);
+      assert.equal(themed[3],'rgba(0, 0, 0, 0)'); // The sky legend has no panel.
       await page.evaluate(()=>plugin.configure('language','uk'));
       await wait(()=>document.querySelector('.bt-key')?.textContent.includes('приблизна'));
       await page.evaluate(()=>{
@@ -187,6 +194,15 @@ async function run(browser,folder,count,fallback=false) {
           !document.querySelector('.bt-backup') && view.player.state().time===window.lossTime));
       }
       if(!fallback)assert.equal(await page.evaluate(()=>document.querySelector('canvas').getContext('webgl2').getError()),0);
+      if(fallback){
+        for(const style of ['constellation','wow','flat','ink']){
+          await page.selectOption('.bt-style',style);
+          await seek(60);
+          assert.equal(await page.evaluate(()=>view.player.scene.mode),'Canvas 2D');
+          assert.equal(await page.locator('.bt-quality').isDisabled(),['constellation','wow'].includes(style));
+          assert.equal(await page.evaluate(()=>document.querySelector('.bt-dot').style.getPropertyValue('--bt-dot')),'#ffaa11');
+        }
+      }
       await page.evaluate(async()=>{
         const {app,saved}=plugin;
         plugin.cleanups.reverse().forEach(fn=>fn());
@@ -195,6 +211,7 @@ async function run(browser,folder,count,fallback=false) {
         await plugin.onload();
       });
       await wait(()=>view.player && view.player.state().visible);
+      assert.equal(await page.locator('.bt-style').inputValue(),fallback?'ink':'classic');
       assert.equal(await page.locator('.bt-scene').count(),1);
       assert.equal(await page.locator('.bt-view').count(),1);
     }
@@ -204,7 +221,8 @@ async function run(browser,folder,count,fallback=false) {
   assert.deepEqual(errors,[]);
   await page.close();
 }
-(async()=>{
+module.exports=run;
+if(require.main===module)(async()=>{
   const browser=await chromium.launch({args:['--use-angle=swiftshader','--enable-unsafe-swiftshader']});
   try {
     await run(browser,'test-vault',1500);

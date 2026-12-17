@@ -70,7 +70,7 @@ class TimelapseView extends ItemView {
       return;
     }
     const settings=this.plugin.settings;
-    const ui=[settings.language,settings.groupBy,settings.quality,settings.duration].join('/');
+    const ui=[settings.style,settings.language,settings.groupBy,settings.quality,settings.duration].join('/');
     if(this.player && this.ui===ui){
       this.player.setGraph(graph);
       return;
@@ -83,7 +83,7 @@ class TimelapseView extends ItemView {
     this.player=createPlayer(this.root,graph,settings,path=>{
       const file=this.app.vault.getAbstractFileByPath(path);
       if(file instanceof TFile)void this.app.workspace.getLeaf('tab').openFile(file);
-    },state);
+    },state,value=>this.plugin.configure('style',value));
     this.player.setVisible(this.visible);
   }
   async onClose(){
@@ -108,6 +108,7 @@ class TimelapseSettings extends PluginSettingTab {
       }));
     };
     dropdownRow('language',tr('Language','Мова'),{auto:tr('Auto','Авто'),en:'English',uk:'Українська'});
+    dropdownRow('style',tr('Style','Стиль'),styleNames(tr));
     dropdownRow('quality',tr('Quality','Якість'),{auto:tr('Auto','Авто'),low:tr('Low','Низька'),high:tr('High','Висока')});
     row(tr('Animation length in seconds','Тривалість анімації в секундах')).addText(t=>{
       t.inputEl.type='number'; t.inputEl.min='1';t.inputEl.max='3600';
@@ -176,6 +177,7 @@ class BrainTimelapse extends Plugin {
     this.positions=data.positions && typeof data.positions==='object'?data.positions:{};
     this.memo=new WeakMap();
     this.tr=translator(this.settings);
+    if(!Object.hasOwn(styleNames(this.tr),this.settings.style))this.settings.style=DEFAULTS.style;
     this.registerView(VIEW_TYPE,leaf=>new TimelapseView(leaf,this));
     const open=()=>this.openGraph();
     const name=this.tr('Open graph timelapse','Відкрити таймлапс графа');
@@ -200,6 +202,9 @@ class BrainTimelapse extends Plugin {
       if(this.closed)return;
       const {vault,metadataCache}=this.app;
       const refresh=file=>{if(file)this.memo.delete(file);this.refresh();};
+      if(this.app.workspace.on)this.registerEvent(this.app.workspace.on('css-change',()=>{
+        for(const view of this.views())view.player?.refreshTheme();
+      }));
       this.registerEvent(vault.on('create',refresh));
       this.registerEvent(metadataCache.on('changed',refresh));
       this.registerEvent(vault.on('rename',(file,oldPath)=>{
@@ -234,6 +239,12 @@ class BrainTimelapse extends Plugin {
   configure(key,value){
     const before=this.tr;
     this.settings={...this.settings,[key]:value};
+    if(key==='style'){
+      // Reuse the already indexed graph. No vault scan, worker or layout change.
+      for(const view of this.views())if(view.player)view.show(view.player.graph);
+      this.persist();
+      return;
+    }
     if(key==='colors'){
       clearTimeout(this.colorTimer);
       this.colorTimer=setTimeout(()=>{
@@ -335,8 +346,7 @@ class BrainTimelapse extends Plugin {
       for(const n of graph.nodes)n.p=positions[n.path];
       // The color debounce can finish while the worker is running.
       graph.groups.forEach((g,i)=>{
-        const value=this.settings.colors[g.name];
-        g.color=validColor(value)?value:palette(i);
+        Object.assign(g,groupColor(this.settings.colors[g.name],i));
       });
       for(const view of this.views()){
         if(!view.visible)continue;

@@ -5,7 +5,7 @@ const { Plugin, ItemView, PluginSettingTab, Setting, Notice, TFile, normalizePat
 const DEFAULTS = {
   keys: 'date, created, date_created, dates, published',
   excluded: '_templates, templates', groupBy: 'folder', language: 'en',
-  duration: 60, quality: 'auto', colors: {}
+  duration: 60, style: 'classic', quality: 'auto', colors: {}
 };
 const PALETTE = ['#ff7960','#48baff','#ff506d','#b089ff','#43edd3',
   '#f774c4','#ffc074','#618eff','#a5ffac','#c0d0e4'];
@@ -80,11 +80,15 @@ function classify(file, meta, settings, excluded) {
   const group = settings.groupBy === 'tag' ? tag || '(untagged)' : parts[0] || '(root)';
   return {group, sub:parts[1] || ''};
 }
+function groupColor(value,index) {
+  const custom=validColor(value);
+  return {custom,color:custom?value:palette(index)};
+}
 function groupList(nodes, colors) {
   const sizes = new Map();
   for (const n of nodes) sizes.set(n.group, (sizes.get(n.group)||0) + 1);
   return [...sizes].sort(([a],[b]) => a < b ? -1 : a > b ? 1 : 0)
-    .map(([name,size], i) => ({name, size, color:validColor(colors[name]) ? colors[name] : palette(i), links:0}));
+    .map(([name,size], i) => ({name, size, ...groupColor(colors[name],i), links:0}));
 }
 async function readGraph(app, settings, memo=new WeakMap(), cancelled=()=>false) {
   const {vault, metadataCache:cache} = app;
@@ -738,9 +742,315 @@ void main(){
  spark=vec4(noteColor(info.x),strength);
 }`;
 
+// Classic and Constellation draw directly over a cached sky. No postprocessing pass.
+const quietSky=`
+in vec2 uv;
+uniform float stars;
+void main(){
+  vec2 p=(uv-vec2(.55,.53))*vec2(res.x/res.y,1.);
+  float light=exp(-2.2*dot(p,p));
+  float warp=noise(p*3.+52.)-.5;
+  float cloud=0.;
+  for(float k=1.;k<=64.;k*=2.){
+    cloud+=(noise((p*vec2(4.,6.)+vec2(warp,p.x*.72))*k+17.)-.5)/pow(k,.55);
+  }
+  float band=exp(-8.*sq(p.y-.38*p.x+warp*.45));
+  float haze=light*band*max(0.,.59+cloud);
+  vec3 classic=vec3(.016,.031,.067)+light*vec3(.016,.041,.08)+haze*vec3(.014,.047,.085);
+  vec3 sky=vec3(.009,.013,.047)+vec3(.02,.042,.099)*light+
+    vec3(.039,.043,.1)*haze+.012*vec3(1.,.51,.85)*band;
+  vec3 col=mix(classic,sky,stars);
+  vec2 pixel=gl_FragCoord.xy;
+  float grainValue=texelFetch(grain,ivec2(pixel)&ivec2(255),0).r;
+  col+=(grainValue-.5)*.012;
+  // Sparse, fixed pinpricks independent of the graph. Small enough to distinguish from notes.
+  for(int j=0;j<2;j++){
+    float pitch=j==0?10.:22.;
+    vec2 cell=pixel/pitch;
+    vec2 id=floor(cell);
+    vec3 random=vec3(noise(id+75.5),noise(id.yx+136.5),noise(id+vec2(21.5,49.5)));
+    float d=length(fract(cell)-.07-.86*random.xy)*pitch;
+    float threshold=(j==0?.79:.87)-stars*(.13+.2*band);
+    float intensity=smoothstep(threshold,1.,random.z)*exp(-d*d*(j==0?2.9:1.55));
+    col+=vec3(.49,.71,1.)*intensity*mix(.36,.64,stars);
+  }
+  frag=vec4(col,1.);
+}`;
+const skyCopy=`
+in vec2 uv;
+uniform sampler2D backdrop;
+void main(){frag=texture(backdrop,uv);}`;
+const quietNodeVS=`
+layout(location=0) in vec4 info;
+layout(location=1) in float phase;
+uniform float stars;
+out vec3 dye;
+out vec4 style;
+out float flare;
+void main(){
+  vec4 pos=source(info.x);
+  vec3 v=view(pos.xyz);
+  float z=max(.1,v.z);
+  float depth=clamp(focus/z,.64,1.55);
+  float pulse=exp(-pos.w*5.)*(.44+.56*smoothstep(0.,.04,pos.w));
+  float crest=activeWave*pow(.5+.5*cos(length(pos.xyz)*8.-time*4.),6.);
+  float r=info.y*pow(5.3/max(.2,focus),.62)*pow(depth,1.12);
+  r*=mix(1.,.73,late)*(1.+.69*pulse+.10*crest);
+  r=clamp(r,info.z>.5?2.9:1.65,17.);
+  float bright=(.89+.08*sin(time*1.6+phase))*(.63+.37*depth);
+  bright*=mix(1.,mix(1.,.73,late),info.w);
+  dye=noteColor(info.x)*matchTopic(info.x)*mix(bright,1.,stars);
+  flare=stars*smoothstep(2.7,4.1,info.y)*(.83+.17*sin(phase+time*1.4));
+  style=vec4(info.z,pulse,crest,matchTopic(info.x));
+  gl_Position=clip(project(v),v.z);
+  gl_PointSize=clamp(r*16.*scale,6.,256.);
+}`;
+const classicFS=`
+in vec3 dye;
+in vec4 style;
+void main(){
+  vec2 q=(gl_PointCoord-.5)*16.;
+  float r=length(q);
+  if(r>8.)discard;
+  float halo=(.31*exp(-r*r*.42)+.066*exp(-r*r*.063))*(1.-smoothstep(5.,8.,r));
+  float aa=max(.075,fwidth(r)*.65);
+  float disk=1.-smoothstep(.88-aa,.92+aa,r);
+  float ring=smoothstep(.57-aa,.57+aa,r)*(1.-smoothstep(1.-aa,1.+aa,r));
+  vec3 fill=mix(dye,vec3(style.w),.55*exp(-r*r*2.5)+.19*style.y);
+  vec3 core=mix(fill*disk,dye*ring*1.25,style.x);
+  vec3 fog=dye*halo*(.86+style.y*2.+style.z*.42)*mix(1.,.36,style.x);
+  fog+=dye*style.y*exp(-min(abs(q.x),abs(q.y))*8.)*exp(-r*.34);
+  frag=vec4((core+fog)*(1.+style.y*.52),max(.13*halo,.95*disk)*style.w);
+}`;
+const starFS=`
+in vec3 dye;
+in vec4 style;
+in float flare;
+void main(){
+  vec2 q=abs((gl_PointCoord-.5)*16.);
+  float d=length(q),aa=max(.06,fwidth(d)*.48);
+  float disk=1.-smoothstep(.84-aa,.84+aa,d);
+  float rays=max(0.,1.-min(q.x,q.y)/(.115+aa))*max(0.,1.-d/(1.+5.8*flare));
+  float ring=smoothstep(.52-aa,.52+aa,d)*(1.-smoothstep(1.-aa,1.+aa,d));
+  float alpha=mix(max(disk,rays),ring,style.x);
+  vec3 star=mix(dye,vec3(style.w),(.27+.66*flare)*(1.-style.x));
+  frag=vec4(star*alpha,mix(alpha,min(1.,disk+ring),style.x)*style.w);
+}`;
+const quietLinkVS=`
+layout(location=0) in vec4 ids;
+layout(location=1) in vec4 ctrl;
+layout(location=2) in vec4 tip;
+out vec3 tint;
+out vec3 flow;
+void main(){
+  vec4 a=source(ids.x),b=source(ids.y);
+  vec3 p=view(a.xyz),q=view(b.xyz);
+  vec2 from=project(p),to=project(q);
+  vec2 d=to-from;
+  float u=float(gl_VertexID/2),side=float(gl_VertexID%2)*2.-1.;
+  vec2 perp=normalize(vec2(-d.y,d.x)+.0001);
+  gl_Position=clip(mix(from,to,u)+side*perp/scale,min(p.z,q.z));
+  float lit=max(matchTopic(ids.x),matchTopic(ids.y));
+  tint=mix(noteColor(ids.x),noteColor(ids.y),u)*ctrl.w*lit;
+  flow=vec3((b.w-tip.w)*2.2-u,side,lit);
+}`;
+const quietLinkFS=`
+in vec3 tint;
+in vec3 flow;
+uniform float stars;
+void main(){
+  float edge=1.-smoothstep(.0,1.,abs(flow.y));
+  float flash=exp(-abs(flow.x)*11.);
+  float lit=smoothstep(-.05,.10,flow.x);
+  vec3 color=mix(tint,tint.bgr*.18+tint*.54+vec3(.024,.043,.085)*flow.z,stars);
+  frag=vec4(color*edge*(lit+flash*mix(2.9,.45,stars)),0.);
+}`;
+const fogVS=`
+layout(location=0) in vec4 info;
+out vec3 tint;
+void main(){
+  vec4 pos=source(info.x);
+  vec3 v=view(pos.xyz);
+  gl_Position=clip(project(v),v.z);
+  gl_PointSize=scale*clamp(740./max(v.z,.2),70.,400.)*(1.+.45*exp(-4.*pos.w));
+  tint=noteColor(info.x)*mix(.013,.009,info.w)*mix(1.,.25,late)*matchTopic(info.x);
+}`;
+const fogFS=`
+in vec3 tint;
+void main(){
+  vec2 q=gl_PointCoord*2.-1.;
+  frag=vec4(tint*exp(-dot(q,q)*5.5),0.);
+}`;
+
+// src/looks.js
+// Display choices never enter the graph hash, position cache or playback timeline.
+function styleNames(tr) {
+  return {
+    classic:tr('Classic','Класичний'),
+    flat:tr('Flat','Плаский'),
+    constellation:tr('Constellation','Сузір’я'),
+    ink:tr('Ink','Туш'),
+    wow:'Wow'
+  };
+}
+const planarStyle=style=>style==='flat'||style==='ink';
+
+function blendHex(a,b,t){
+  const bits=[1,3,5].map(i=>Math.round(parseInt(a.slice(i,i+2),16)*(1-t)+parseInt(b.slice(i,i+2),16)*t));
+  return '#'+bits.map(x=>x.toString(16).padStart(2,'0')).join('');
+}
+
+// Adjust the on-screen swatches and graph together. Preserve the underlying overrides.
+function displayGroups(groups,style,root){
+  const doc=root.ownerDocument,dark=doc.body.classList.contains('theme-dark');
+  let base=dark?'#ffffff':'#20232a';
+  if(style==='flat'){
+    const token=doc.defaultView.getComputedStyle(root).getPropertyValue('--graph-node').trim();
+    if(token){
+      // Resolve the host's CSS color to sRGB for both the canvas and the swatches.
+      const tile=doc.createElement('canvas');
+      tile.width=tile.height=1;
+      const c=tile.getContext('2d');
+      c.fillStyle=token;c.fillRect(0,0,1,1);
+      base='#'+Array.from(c.getImageData(0,0,1,1).data.slice(0,3),x=>x.toString(16).padStart(2,'0')).join('');
+    }
+  }
+  return groups.map(g=>{
+    if(g.custom)return g;
+    let color=g.color;
+    if(style==='ink'){
+      color=blendHex(color,dark?'#dac9ae':'#473d34',dark?.36:.43);
+    }else if(style==='flat'){
+      color=blendHex(color,base,dark?.12:.23);
+    }else if(style==='constellation'){
+      color=blendHex(color,'#e1efff',.28);
+    }else if(style==='classic'){
+      color=blendHex(color,'#e3eaff',.12);
+    }
+    return {...g,color};
+  });
+}
+
+// Offscreen paper and sky textures are deterministic and reused across frames.
+function drawingSurface(canvas,style,frame,scene) {
+  const c=canvas.getContext('2d',{alpha:false});
+  const doc=canvas.ownerDocument;
+  const ink=style==='ink',flat=style==='flat',stars=style==='constellation',wow=style==='wow';
+  let paper,background,stroke,line,opacity,high;
+  const sprites=new Map();
+  function resize(quality){
+    high=quality==='high';
+    const dark=doc.body.classList.contains('theme-dark');
+    const css=doc.defaultView.getComputedStyle(canvas);
+    const token=(name,fallback)=>css.getPropertyValue(name).trim()||fallback;
+    background=ink?(dark?'#222422':'#f6f0e2'):flat?token('--background-primary',dark?'#1e1e1e':'#f9f9fb'):'#050b19';
+    stroke=ink?(dark?'#e1d6bd':'#39342e'):'#d2eaff';
+    line=flat?token('--graph-line',token('--text-muted',dark?'#aeafbc':'#656675')):stroke;
+    opacity=ink?.30:flat?(token('--graph-line','')?.55:.32):stars?.29:wow?.31:.2;
+    paper=doc.createElement('canvas');
+    const w=paper.width=canvas.width,h=paper.height=canvas.height;
+    const ctx=paper.getContext('2d');
+    ctx.fillStyle=background;
+    ctx.fillRect(0,0,w,h);
+    let seed=2179;
+    const rand=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296);
+    if(ink){
+      const texture=ctx.getImageData(0,0,w,h),pixels=texture.data;
+      for(let j=0;j<pixels.length;j+=4){
+        const grain=(rand()+rand()-1)*(dark?7:10);
+        for(let k=0;k<3;k++)pixels[j+k]+=grain;
+      }
+      ctx.putImageData(texture,0,0);
+      ctx.strokeStyle=stroke;
+      ctx.globalAlpha=.065;
+      ctx.lineWidth=.6;
+      ctx.beginPath();
+      for(let i=0;i<w*h/290;i++){
+        const x=rand()*w,y=rand()*h;
+        ctx.moveTo(x,y);ctx.lineTo(x+rand()*5-2.5,y+rand()*3-1.5);
+      }
+      ctx.stroke();
+    }else if(!flat){
+      const sky=ctx.createRadialGradient(w*.56,h*.45,0,w*.56,h*.45,w*.72);
+      sky.addColorStop(0,stars?'#101b38':'#10223a');sky.addColorStop(1,'#020613');
+      ctx.fillStyle=sky;ctx.fillRect(0,0,w,h);
+      for(let i=0;i<w*h/600;i++){
+        ctx.fillStyle='rgba(180,211,255,'+(.06+.36*rand()**5)+')';
+        ctx.fillRect(rand()*w,rand()*h,1,1);
+      }
+    }
+  }
+  function glow(hex){
+    if(sprites.has(hex))return sprites.get(hex);
+    const tile=doc.createElement('canvas');
+    tile.width=tile.height=64;
+    const ctx=tile.getContext('2d'),g=ctx.createRadialGradient(32,32,1,32,32,32);
+    g.addColorStop(0,hex+'a0');g.addColorStop(.24,hex+'34');g.addColorStop(1,hex+'00');
+    ctx.fillStyle=g;ctx.fillRect(0,0,64,64);
+    sprites.set(hex,tile);
+    return tile;
+  }
+  function paint(){
+    const {events,edges,project,width,height,selection}=scene();
+    c.setTransform(1,0,0,1,0,0);
+    c.drawImage(paper,0,0);
+    c.setTransform(canvas.width/width,0,0,canvas.height/height,0,0);
+    const pts=Array.from({length:frame.count},(_,i)=>project(i));
+    const simplify=!high || frame.count>3500;
+    c.lineCap=ink?'round':'butt';
+    c.lineWidth=ink?.84:flat?1.12:stars?.65:wow?1.35:1;
+    c.strokeStyle=line;
+    for(let i=0;i<frame.links;i++){
+      const [a,b]=edges[i],p=pts[a],q=pts[b];
+      if(!p||!q)continue;
+      const active=selection<0||events[b].category===selection||events[a].category===selection;
+      const age=frame.t-events[b].t;
+      c.globalAlpha=opacity*(active?1:.08)*(events[b].ring?.48:1)*clamp(age*4);
+      if(!flat && !ink)c.strokeStyle=events[b].hex;
+      c.beginPath();c.moveTo(p[0],p[1]);
+      if(wow){
+        c.quadraticCurveTo((p[0]+q[0])*.5+14,(p[1]+q[1])*.5-23,q[0],q[1]);
+      }else if(ink && !simplify){
+        const bend=Math.sin(i*37.27)*.036;
+        c.quadraticCurveTo((p[0]+q[0])*.5+(q[1]-p[1])*bend,
+          (p[1]+q[1])*.5+(p[0]-q[0])*bend,q[0],q[1]);
+      }else c.lineTo(q[0],q[1]);
+      c.stroke();
+    }
+    for(let i=0;i<frame.count;i++){
+      if(!pts[i])continue;
+      const [x,y,r]=pts[i],n=events[i];
+      const active=selection<0||n.category===selection;
+      c.globalAlpha=active?1:.12;
+      if(!ink && !flat && !stars && !simplify && !n.approx)c.drawImage(glow(n.hex),x-6*r,y-6*r,r*12,r*12);
+      c.fillStyle=n.approx?background:n.hex;
+      c.strokeStyle=n.approx?n.hex:ink?stroke:background;
+      c.lineWidth=n.approx?Math.max(1.4,r*.34):ink?.95:1.05;
+      c.beginPath();
+      if(ink && !simplify){
+        const a=n.phase;
+        c.ellipse(x,y,r*(1+.075*Math.sin(a)),r*.92,a,0,Math.PI*2);
+      }else c.arc(x,y,r,0,Math.PI*2);
+      c.fill();
+      if(n.approx || ink || flat)c.stroke();
+      if(ink && !simplify && !n.approx && n.degree>5){
+        c.beginPath();c.arc(x+.17*r,y-.14*r,r*1.24,n.phase,n.phase+4.4);c.stroke();
+      }
+      if(stars && !n.approx && n.degree>6){
+        c.strokeStyle='#e7f2ff';c.lineWidth=.88;
+        c.beginPath();c.moveTo(x-3*r,y);c.lineTo(x+3*r,y);c.moveTo(x,y-4*r);c.lineTo(x,y+4*r);c.stroke();
+      }
+    }
+    c.globalAlpha=1;
+  }
+  return {mode:'Canvas 2D',paint,resize,recolor(){sprites.clear();},release(){sprites.clear();paper=null;}};
+}
+
 // src/renderer.js
 // Adapted from the supplied WebGL2 scene. Every instance owns its canvas and GPU state.
-function makeScene(canvas, graph, quality, force2D=false) {
+function makeScene(canvas, graph, quality, style, force2D=false) {
+  const planar=planarStyle(style),stars=style==='constellation',quiet=style!=='wow';
+  let panX=0,panY=0;
   let edges,events,poses,colors;
   const H=1080, focal=1530, TAU=2*Math.PI;
   let W,ox,oy,pad,selection=-1,angles=null,zoom=1,view;
@@ -756,12 +1066,18 @@ function makeScene(canvas, graph, quality, force2D=false) {
   const rand=()=>((state=Math.imul(state,1664525)+1013904223>>>0)/4294967296);
   const gauss=()=>sqrt(-2*Math.log(1-rand()))*cos(TAU*rand());
   function setColors(groups) {
-    const linear=groups.map(g=>g.color.slice(1).match(/../g).map(x=>max(.012,pow(parseInt(x,16)/255,1.8))));
+    const linear=groups.map(g=>g.color.slice(1).match(/../g).map(x=>max(.012,pow(parseInt(x,16)/255,quiet?1:1.8))));
     for(const [i,n] of events.entries()){
       n.hex=groups[n.category].color;
       colors.set(linear[n.category],i*4);
     }
     engine?.recolor?.();
+  }
+  function pointRadius(n){
+    const degree=min(n.degree,18);
+    if(stars)return (n.ring?1.45:1.76)+.16*degree+.29*sqrt(max(0,degree-5));
+    if(planar)return (n.ring?2.45:3.15)+sqrt(degree)*.74;
+    return (n.ring?2.25:2.86)+sqrt(degree)*.54;
   }
   function setGraph(next){
     const indices=new Map(next.groups.map((g,i)=>[g.name,i]));
@@ -770,7 +1086,7 @@ function makeScene(canvas, graph, quality, force2D=false) {
     events=next.nodes.map(n=>({
       ...n,pos:n.p.slice(0,3),category:indices.get(n.group),phase:rand()*TAU,
       start:add(mul(n.p.slice(0,3),.85),mul(dir(),.09)),bend:mul(dir(),.076),
-      radius:(n.ring ? .009 : .012)+.00155*sqrt(min(28,n.degree))
+      radius:quiet ? pointRadius(n) : (n.ring ? .009 : .012)+.00155*sqrt(min(28,n.degree))
     }));
     poses=new Float32Array(512*Math.ceil(events.length/128));
     colors=new Float32Array(poses.length);
@@ -785,10 +1101,10 @@ function makeScene(canvas, graph, quality, force2D=false) {
     for(const n of events) {
       const age=t-n.t;
       if(age<0)break;
-      const u=1-pow(1-clamp(age/.94),3),bend=4*u*(1-u),j=count*4;
+      const u=1-pow(1-clamp(age/(quiet?.78:.94)),3),bend=4*u*(1-u),j=count*4;
       for(let k=0;k<3;k++){
         const anchor=n.source>=0?mix(poses[n.source*4+k],n.pos[k],.075):n.start[k];
-        poses[j+k]=mix(anchor,n.pos[k],u)+bend*n.bend[k]+.006*sin(n.phase+k*2.35+t*.74);
+        poses[j+k]=mix(anchor,n.pos[k],u)+bend*n.bend[k]+(quiet?0:.006*sin(n.phase+k*2.35+t*.74));
       }
       poses[j+3]=age;
       recent+=max(0,1-age/.6);
@@ -802,7 +1118,9 @@ function makeScene(canvas, graph, quality, force2D=false) {
     return [e*a-f*d*b,-f*c,e*b+f*d*a, f*a+e*d*b,e*c,f*b-e*d*a,-c*b,d,c*a];
   }
   const proj=(r,x,y,z)=>[x*r[0]+y*r[1]+z*r[2],x*r[3]+y*r[4]+z*r[5],x*r[6]+y*r[7]+z*r[8]];
-  const flight=t=>[.077*(t-60),.48+.18*sin(.212*t),.11+.17*cos(.18*t+.6)];
+  const flight=t=>stars ? [.024*(t-60)-.18,.56+.1*sin(t*.097),-.1+.13*cos(t*.084)] :
+    quiet ? [.046*(t-60)-.10,.48+.17*sin(t*.167-.6)-.09*clamp((t-47)/13),.139+.125*cos(.132*t)] :
+    [.077*(t-60),.48+.18*sin(.212*t),.11+.17*cos(.18*t+.6)];
   // Sample bounds lazily. Symmetric smoothing also works when seeking backwards.
   const track=new Map();
   function bounds(t,r) {
@@ -817,7 +1135,24 @@ function makeScene(canvas, graph, quality, force2D=false) {
     }
     return [(x0+x1)/2,(y0+y1)/2,max(near+1.05,(x1-x0)/(2*sx),(y1-y0)/(2*sy))];
   }
+  // Flat and Ink project the same saved coordinates onto a stationary plane.
+  // Panning and zooming never change the projection or introduce perspective.
+  function planarCamera(){
+    const r=basis(style==='ink'?[.16,.64,.04]:[-.09,.55,-.03]);
+    if(!track.has('plane')){
+      let left=Infinity,right=-Infinity,bottom=Infinity,top=-Infinity;
+      for(const n of events){
+        const [x,y]=proj(r,...n.pos);
+        left=min(left,x);right=max(right,x);bottom=min(bottom,y);top=max(top,y);
+      }
+      const fit=min((W-pad)*.89/max(1.05,right-left),H*.72/max(.86,top-bottom));
+      track.set('plane',{x:(left+right)/2,y:(top+bottom)/2,fit});
+    }
+    const {x,y,fit}=track.get('plane');
+    return {r,eye:[x,y,1],fit:fit/zoom};
+  }
   function camera(t) {
+    if(planar)return planarCamera();
     const r=basis(angles||flight(t));
     if(angles)return {r,eye:angles.eye,focus:angles.eye[2]};
     const eye=[0,0,0];
@@ -834,6 +1169,12 @@ function makeScene(canvas, graph, quality, force2D=false) {
     return {r,eye,focus:eye[2]};
   }
   function orbit(dx,dy,wheel=0) {
+    if(planar){
+      panX+=dx*H/canvas.clientHeight;
+      panY+=dy*H/canvas.clientHeight;
+      zoom=clamp(zoom*Math.exp(clamp(wheel*.0012,-.5,.5)),.09,4);
+      return;
+    }
     if(!angles){
       angles=flight(frame.t);
       angles.target=[0,1,2].map(j=>view.eye[0]*view.r[j]+view.eye[1]*view.r[j+3]);
@@ -848,10 +1189,14 @@ function makeScene(canvas, graph, quality, force2D=false) {
   function project(i) {
     const j=i*4;
     const [x,y,z]=proj(view.r,poses[j],poses[j+1],poses[j+2]);
+    if(planar){
+      const size=events[i].radius*pow(zoom,-.55)*(1+.4*Math.exp(-poses[j+3]*5));
+      return [ox+panX+view.fit*(x-view.eye[0]),oy+panY-view.fit*(y-view.eye[1]),size];
+    }
     const depth=view.eye[2]-z;
     if(depth<=.055)return null;
     const f=focal/depth;
-    return [ox+f*(x-view.eye[0]),oy-f*(y-view.eye[1]),clamp(events[i].radius*f,2.1,48)];
+    return [ox+f*(x-view.eye[0]),oy-f*(y-view.eye[1]),quiet ? clamp(events[i].radius*pow(5.3/depth,.7),1.6,17):clamp(events[i].radius*f,2.1,48)];
   }
   function pick(px,py) {
     const scale=H/canvas.clientHeight;
@@ -865,33 +1210,8 @@ function makeScene(canvas, graph, quality, force2D=false) {
     }
     return hit;
   }
-  function basic(canvas) {
-    const c=canvas.getContext('2d',{alpha:false});
-    return {mode:'Canvas 2D',resize(){},paint(){
-      c.setTransform(canvas.width/W,0,0,canvas.height/H,0,0);
-      const bg=c.createRadialGradient(ox,oy,0,ox,oy,max(H,W)*.64);
-      bg.addColorStop(0,'#11283f');bg.addColorStop(1,'#030610');
-      c.fillStyle=bg;c.fillRect(0,0,W,H);
-      const pts=Array.from({length:frame.count},(_,i)=>project(i));
-      c.lineWidth=1.35;
-      for(let i=0;i<frame.links;i++){
-        const [a,b]=edges[i],p=pts[a],q=pts[b];
-        if(!p||!q)continue;
-        c.globalAlpha=selection<0||events[b].category===selection||events[a].category===selection?.31:.025;
-        c.strokeStyle=events[b].hex;
-        c.beginPath();c.moveTo(p[0],p[1]);c.quadraticCurveTo((p[0]+q[0])*.5+14,(p[1]+q[1])*.5-23,q[0],q[1]);c.stroke();
-      }
-      for(const [i,p] of pts.entries()){
-        if(!p)continue;
-        const [x,y,r]=p,n=events[i];
-        c.globalAlpha=selection<0||n.category===selection?1:.13;
-        c.strokeStyle=c.fillStyle=n.hex;
-        c.lineWidth=max(1.6,r*.35);
-        c.beginPath();c.arc(x,y,max(3,r),0,TAU);
-        if(n.approx)c.stroke();else c.fill();
-      }
-      c.globalAlpha=1;
-    }};
+  function basic(target) {
+    return drawingSurface(target,style,frame,()=>({events,edges,project,width:W,height:H,selection}));
   }
   function makeBuffers(){
     const cells=[],tiny=[],extra=[],roots=[],synapses=[];
@@ -901,13 +1221,13 @@ function makeScene(canvas, graph, quality, force2D=false) {
     function mote(p,i,r,flux,type,c){
       (++serial%3?extra:tiny).push(...p,i,rand()*TAU,r,flux,type,...c);
     }
-    for(let i=0;i<8000;i++){
+    for(let i=0;i<(quiet?0:8000);i++){
       const p=[gauss()*2.55,gauss()*1.38,(rand()-.6)*6];
       mote(p,0,.62+rand()**5*3.2,.044+rand()**4*.33,2,loc([.19,.33,.72],[.42,.84,.96],rand()));
     }
     for(const [i,n] of events.entries()){
       cells.push(i,n.radius,+n.approx,+n.ring,n.phase);
-      const density=min(n.ring?47:23,Math.ceil(65000/events.length));
+      const density=stars?0:quiet?min(n.ring?22:9,Math.ceil(30000/events.length)):min(n.ring?47:23,Math.ceil(65000/events.length));
       for(let j=0;j<density;j++){
         const s=(.017+.22*rand()**1.5)*(n.ring?.69:1.);
         let p=[gauss()*s,gauss()*s,gauss()*s];
@@ -915,7 +1235,7 @@ function makeScene(canvas, graph, quality, force2D=false) {
         mote(p,i,.65+rand()**3*1.8,.045+rand()**2*.49,+n.ring,c);
       }
       // Tapered dendrites are confined to the vicinity of their own soma.
-      const count=n.ring?0:min(6,Math.ceil(11000/events.length));
+      const count=quiet||n.ring?0:min(6,Math.ceil(11000/events.length));
       for(let j=0;j<count;j++){
         const arm=dir(),side=norm(cross(arm,dir()));
         const length=.065*(.7+rand()*.88);
@@ -936,6 +1256,12 @@ function makeScene(canvas, graph, quality, force2D=false) {
     }
     for(const [a,b] of edges){
       const from=events[a],to=events[b],ring=from.ring;
+      if(quiet){
+        const hub=max(from.degree,to.degree);
+        const strength=from.ring||to.ring?.06:max(.07,.22*sqrt(12/max(12,hub)));
+        synapses.push(a,b,0,0,0,0,0,strength,0,0,0,rand()*.11,0,0,0,0,0);
+        continue;
+      }
       const axis=norm(add(to.pos,mul(from.pos,-1))),d=dist(from.pos,to.pos);
       const normal=norm(cross(axis,dir()));
       const bend=mul(normal,(.025+d*.14)*(.65+.61*rand()));
@@ -980,10 +1306,13 @@ function makeScene(canvas, graph, quality, force2D=false) {
       }
       const info={prog,map};return info;
     }
-    const cell=pipeline(cellVS,cellFS),strand=pipeline(fiberVS,fiberFS);
-    const mote=pipeline(motesVS,motesFS),sky=pipeline(quad,atmosphere);
-    const impulse=pipeline(impulseVS,glintFS),ignition=pipeline(ignitionVS,glintFS);
-    const down=pipeline(quad,shrink),final=pipeline(quad,finish);
+    const cell=quiet?pipeline(quietNodeVS,stars?starFS:classicFS):pipeline(cellVS,cellFS);
+    const strand=quiet?pipeline(quietLinkVS,quietLinkFS):pipeline(fiberVS,fiberFS);
+    const fog=quiet&&!stars?pipeline(fogVS,fogFS):null;
+    const backdrop=quiet?pipeline(quad,skyCopy):null;
+    const mote=stars?null:pipeline(motesVS,motesFS),sky=pipeline(quad,quiet?quietSky:atmosphere);
+    const impulse=!quiet&&pipeline(impulseVS,glintFS),ignition=!quiet&&pipeline(ignitionVS,glintFS);
+    const down=!quiet&&pipeline(quad,shrink),final=!quiet&&pipeline(quad,finish);
     const empty=gl.createVertexArray();
     arrays.push(empty);
     function buffer(widths,instanced=false){
@@ -1048,7 +1377,7 @@ function makeScene(canvas, graph, quality, force2D=false) {
       gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,128,poses.length/512,gl.RED,gl.UNSIGNED_BYTE,influence);
     }
     textures.push(random,positionMap,categories,pigments);
-    let targets=[],w,h,high;
+    let targets=[],w,h,high,skyDirty;
     function release(){
       for(const t of targets){gl.deleteTexture(t.tex);gl.deleteFramebuffer(t.fb);}
       for(const obj of textures)gl.deleteTexture(obj);
@@ -1066,6 +1395,11 @@ function makeScene(canvas, graph, quality, force2D=false) {
     function resize(quality){
       high=quality==='high';w=canvas.width;h=canvas.height;
       for(const t of targets){gl.deleteTexture(t.tex);gl.deleteFramebuffer(t.fb)}
+      if(quiet){
+        targets=[target(w,h,gl.RGBA8)];
+        skyDirty=true;
+        return;
+      }
       targets=[0,1,2,3,4].map(k=>target(max(1,w>>k),max(1,h>>k)));
       targets.push(target(max(1,w>>2),max(1,h>>2)));
     }
@@ -1082,7 +1416,7 @@ function makeScene(canvas, graph, quality, force2D=false) {
       gl.useProgram(shader.prog);uniforms=shader.map;
       const u=uniforms;
       const values={time:frame.t,late:frame.late,focus:v.focus,activeWave:frame.activity,
-        beat:frame.wave,highMode:+high,store,scale:h/H};
+        beat:frame.wave,highMode:+high,stars:+stars,store:quiet?1:store,scale:h/H};
       for(const name in values)if(u[name])gl.uniform1f(u[name],values[name]);
       if(u.screen)gl.uniform2f(u.screen,W,H);
       if(u.origin)gl.uniform2f(u.origin,ox,oy);
@@ -1107,6 +1441,26 @@ function makeScene(canvas, graph, quality, force2D=false) {
       gl.bindVertexArray(vao);gl.drawArraysInstanced(gl.TRIANGLE_STRIP,0,2*(k+1),count);
     }
     function triangle(){gl.bindVertexArray(empty);gl.drawArrays(gl.TRIANGLES,0,3)}
+    function paintQuiet(v,n){
+      if(skyDirty){
+        bindTarget(targets[0]);use(sky,v);triangle();
+        skyDirty=false;
+      }
+      bindTarget(null);use(backdrop,v);sampler('backdrop',targets[0].tex,0);triangle();
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.ONE_MINUS_DST_COLOR,gl.ONE);
+      if(!stars){
+        if(high){use(fog,v);points(neurons,frame.count);}
+        use(mote,v);points(m1,n.base);
+        if(high)points(m2,n.extra);
+      }
+      use(strand,v);
+      gl.bindVertexArray(curves);
+      gl.drawArraysInstanced(gl.TRIANGLE_STRIP,0,4,frame.links);
+      gl.blendFunc(gl.ONE,gl.ONE_MINUS_SRC_ALPHA);
+      use(cell,v);points(neurons,frame.count);
+      gl.disable(gl.BLEND);
+    }
     function paint(v){
       const n=events[frame.count-1];
       gl.activeTexture(gl.TEXTURE0);
@@ -1114,6 +1468,7 @@ function makeScene(canvas, graph, quality, force2D=false) {
       gl.bindTexture(gl.TEXTURE_2D,positionMap);
       gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,128,poses.length/512,gl.RGBA,gl.FLOAT,poses);
       gl.disable(gl.BLEND);
+      if(quiet)return paintQuiet(v,n);
       bindTarget(targets[5]);use(sky,v);triangle();
       bindTarget(targets[0]);
       gl.clearColor(0,0,0,0);gl.clear(gl.COLOR_BUFFER_BIT);
@@ -1142,9 +1497,9 @@ function makeScene(canvas, graph, quality, force2D=false) {
       for(let k=0;k<4;k++)sampler('small'+k,targets[k+1].tex,k+2);
       sampler('atmo',targets[5].tex,6);triangle();
     }
-    return {resize,paint,release,uploadGraph,recolor,mode:floatOK?'WebGL2 HDR':'WebGL2 LDR'};
+    return {resize,paint,release,uploadGraph,recolor,mode:quiet?'WebGL2 '+style:floatOK?'WebGL2 HDR':'WebGL2 LDR'};
   }
-  const gl=force2D ? null : canvas.getContext('webgl2',{alpha:false,antialias:false,depth:false,stencil:false});
+  const gl=force2D || planar ? null : canvas.getContext('webgl2',{alpha:false,antialias:false,depth:false,stencil:false});
   let engine,previousSize,overlay,bufferSeed;
   setGraph(graph);
   function resize(nextQuality) {
@@ -1152,6 +1507,7 @@ function makeScene(canvas, graph, quality, force2D=false) {
     const size=[w,h,nextQuality,canvas.ownerDocument.defaultView.devicePixelRatio].join('/');
     if(size===previousSize)return;
     previousSize=size;
+    quality=nextQuality;
     W=H*w/h;
     pad=w>640 ? min(W*.27,208*H/h) : 0;
     ox=(W+pad)/2;
@@ -1164,6 +1520,7 @@ function makeScene(canvas, graph, quality, force2D=false) {
     engine.resize(nextQuality);
   }
   function dispose() {
+    if(!gl)engine?.release?.();
     if(gl && !gl.isContextLost()){
       engine?.release?.();
       gl.getExtension('WEBGL_lose_context')?.loseContext();
@@ -1209,7 +1566,8 @@ function makeScene(canvas, graph, quality, force2D=false) {
   }
   return {paint,pick,orbit,resize,dispose,setColors,setGraph,contextLost,contextRestored,
     get mode(){return engine.mode;},
-    reset(){angles=null;zoom=1;},
+    reset(){angles=null;zoom=1;panX=panY=0;},
+    refreshTheme(){if(planar){previousSize=null;resize(quality);}},
     select(i){selection=i;},
     screenPoint(i){return project(i)?.map(x=>x*canvas.clientHeight/H);}
   };
@@ -1254,27 +1612,31 @@ function label(el,name) {
 function formatTime(seconds) {
   return Math.floor(seconds/60)+':'+String(Math.floor(seconds%60)).padStart(2,'0');
 }
-function createPlayer(root, graph, settings, openNote, previous={}, force2D=false) {
+function createPlayer(root, graph, settings, openNote, previous={}, changeStyle) {
   const doc=root.ownerDocument, win=doc.defaultView, tr=translator(settings);
-  const duration=settings.duration;
+  const {duration,style}=settings;
+  const planar=planarStyle(style);
+  root.dataset.style=style;
+  let groups=displayGroups(graph.groups,style,root);
   const months=tr('January February March April May June July August September October November December',
     'Січень Лютий Березень Квітень Травень Червень Липень Серпень Вересень Жовтень Листопад Грудень').split(' ');
-  let time=previous.time ?? 60, playing=false, visible=false, intersecting=true;
-  let last=0, raf=0, drag=null, hover=null, disposed=false, selected=-1, slow=0;
+  let time=previous.time ?? 60, playing=false, visible=false;
+  let last=0, raf=0, drag=null, hover=null, disposed=false, selected=groups.findIndex(g=>g.name===previous.highlighted), slow=0;
   let choice=previous.choice ?? settings.quality;
   let quality=choice==='auto' ? (graph.nodes.length>3500?'low':'high') : choice;
   empty(root);
   let canvas=element(root,'canvas','scene');
   let scene;
   try {
-    scene=makeScene(canvas,graph,quality,force2D);
+    scene=makeScene(canvas,{...graph,groups},quality,style);
   } catch {
     canvas.remove();
     canvas=element(root,'canvas','scene');
-    scene=makeScene(canvas,graph,'low',true);
+    scene=makeScene(canvas,{...graph,groups},'low',style,true);
   }
-  let fallback=scene.mode==='Canvas 2D';
-  canvas.setAttribute('aria-label',tr('Drag to orbit, scroll to zoom, click a note to open it','Тягніть для обертання, прокручуйте для масштабу, натисніть на нотатку, щоб відкрити її'));
+  scene.select(selected);
+  let fallback=!planar && scene.mode==='Canvas 2D';
+  canvas.setAttribute('aria-label',planar?tr('Drag to pan, scroll to zoom, click a note to open it','Тягніть для переміщення, прокручуйте для масштабу, натисніть на нотатку, щоб відкрити її'):tr('Drag to orbit, scroll to zoom, click a note to open it','Тягніть для обертання, прокручуйте для масштабу, натисніть на нотатку, щоб відкрити її'));
   const info=element(root,'div','info');
   const year=element(info,'div','year');
   const month=element(info,'div','month');
@@ -1293,9 +1655,19 @@ function createPlayer(root, graph, settings, openNote, previous={}, force2D=fals
     if(icon)setIcon(b,icon);
     return b;
   }
+  const looks=element(tools,'select','style');
+  label(looks,tr('Style','Стиль'));
+  for(const [key,name] of Object.entries(styleNames(tr)))element(looks,'option',null,name).value=key;
+  looks.value=style;
+  looks.onchange=()=>changeStyle(looks.value);
   const camera=button(tools,'camera',tr('Reset camera','Скинути камеру'),'orbit');
   const cameraText=element(camera,'span');
   function cameraMode(free) {
+    if(planar){
+      cameraText.textContent=tr('Center','По центру');
+      label(camera,tr('Center graph','Центрувати граф'));
+      return;
+    }
     cameraText.textContent=free ? tr('Reset view','Скинути вигляд') : tr('Cinematic','Кінокамера');
     label(camera,free ? tr('Resume cinematic camera','Повернути кінокамеру') : tr('Switch to free orbit','Увімкнути вільне обертання'));
     camera.classList.toggle('bt-free',free);
@@ -1304,7 +1676,7 @@ function createPlayer(root, graph, settings, openNote, previous={}, force2D=fals
   const select=element(tools,'select','quality');
   label(select,tr('Quality','Якість'));
   function updateQualityMenu(){
-    fallback=scene.mode==='Canvas 2D';
+    fallback=!planar && scene.mode==='Canvas 2D';
     empty(select);
     for(const [key,name] of Object.entries(fallback ? {low:'Canvas 2D'} :
       {auto:tr('Auto','Авто'), high:tr('High','Висока'), low:tr('Low','Низька')})) {
@@ -1322,7 +1694,7 @@ function createPlayer(root, graph, settings, openNote, previous={}, force2D=fals
   function refreshLegend(){
     empty(entries);
     entries.classList.toggle('bt-filtered',selected>=0);
-    items=graph.groups.map((g,i)=>{
+    items=groups.map((g,i)=>{
       const name=g.name==='(root)'?tr('(root)','(корінь)'):g.name==='(untagged)'?tr('(untagged)','(без тегу)'):g.name;
       const b=button(entries,'group',name);
       b.setAttribute('aria-pressed',String(selected===i));
@@ -1448,7 +1820,7 @@ function createPlayer(root, graph, settings, openNote, previous={}, force2D=fals
   };
   slider.oninput=()=>{play(false);time=clamp(+slider.value/duration)*60;draw();};
   camera.onclick=()=>{
-    if(camera.classList.contains('bt-free'))reset();
+    if(planar || camera.classList.contains('bt-free'))reset();
     else {scene.orbit(0,0);cameraMode(true);}
     draw();
   };
@@ -1499,7 +1871,9 @@ function createPlayer(root, graph, settings, openNote, previous={}, force2D=fals
     win.cancelAnimationFrame(raf);
     canvas.removeEventListener('webglcontextlost',contextLost);
     canvas.removeEventListener('webglcontextrestored',contextRestored);
+    themeObserver?.disconnect();
     scene.dispose();
+    delete root.dataset.style;
     empty(root);
   }
   function setGraph(next){
@@ -1507,7 +1881,8 @@ function createPlayer(root, graph, settings, openNote, previous={}, force2D=fals
     graph=next;
     selected=graph.groups.findIndex(g=>g.name===highlighted);
     scene.select(selected);
-    scene.setGraph(graph);
+    groups=displayGroups(graph.groups,style,root);
+    scene.setGraph({...graph,groups});
     if(choice==='auto' && graph.nodes.length>3500 && quality!=='low'){
       quality='low';
       scene.resize(quality);
@@ -1517,15 +1892,37 @@ function createPlayer(root, graph, settings, openNote, previous={}, force2D=fals
     draw();
   }
   function recolor(overrides){
-    const groups=graph.groups.map((g,i)=>({
-      ...g, color:validColor(overrides[g.name])?overrides[g.name]:palette(i)
+    const updated=graph.groups.map((g,i)=>({
+      ...g,...groupColor(overrides[g.name],i)
     }));
-    graph={...graph,groups};
+    graph={...graph,groups:updated};
+    refreshColors();
+  }
+  function refreshColors(){
+    groups=displayGroups(graph.groups,style,root);
     items.forEach((b,i)=>b.querySelector('.bt-dot').style.setProperty('--bt-dot',groups[i].color));
     scene.setColors(groups);
     draw();
   }
-  const player={scene,close,setGraph,recolor,setVisible,resize,state:()=>({time,playing,choice,visible})};
+  function themeKey(){
+    const css=win.getComputedStyle(canvas);
+    return [doc.body.classList.contains('theme-dark'),...['--background-primary','--graph-node','--graph-line','--text-muted']
+      .map(token=>css.getPropertyValue(token))].join('/');
+  }
+  let theme=planar?themeKey():null;
+  function refreshTheme(){
+    if(disposed || !planar)return;
+    const key=themeKey();
+    if(key===theme)return;
+    theme=key;
+    scene.refreshTheme();
+    refreshColors();
+  }
+  const themeObserver=planar?new win.MutationObserver(refreshTheme):null;
+  themeObserver?.observe(doc.body,{attributes:true,attributeFilter:['class','style']});
+  themeObserver?.observe(doc.documentElement,{attributes:true,attributeFilter:['class','style']});
+  const player={scene,close,setGraph,recolor,setVisible,resize,refreshTheme,get graph(){return graph;},
+    state:()=>({time,playing,choice,visible,highlighted:graph.groups[selected]?.name})};
   function contextLost(e){
     e.preventDefault();
     if(disposed)return;
@@ -1618,7 +2015,7 @@ class TimelapseView extends ItemView {
       return;
     }
     const settings=this.plugin.settings;
-    const ui=[settings.language,settings.groupBy,settings.quality,settings.duration].join('/');
+    const ui=[settings.style,settings.language,settings.groupBy,settings.quality,settings.duration].join('/');
     if(this.player && this.ui===ui){
       this.player.setGraph(graph);
       return;
@@ -1631,7 +2028,7 @@ class TimelapseView extends ItemView {
     this.player=createPlayer(this.root,graph,settings,path=>{
       const file=this.app.vault.getAbstractFileByPath(path);
       if(file instanceof TFile)void this.app.workspace.getLeaf('tab').openFile(file);
-    },state);
+    },state,value=>this.plugin.configure('style',value));
     this.player.setVisible(this.visible);
   }
   async onClose(){
@@ -1656,6 +2053,7 @@ class TimelapseSettings extends PluginSettingTab {
       }));
     };
     dropdownRow('language',tr('Language','Мова'),{auto:tr('Auto','Авто'),en:'English',uk:'Українська'});
+    dropdownRow('style',tr('Style','Стиль'),styleNames(tr));
     dropdownRow('quality',tr('Quality','Якість'),{auto:tr('Auto','Авто'),low:tr('Low','Низька'),high:tr('High','Висока')});
     row(tr('Animation length in seconds','Тривалість анімації в секундах')).addText(t=>{
       t.inputEl.type='number'; t.inputEl.min='1';t.inputEl.max='3600';
@@ -1724,6 +2122,7 @@ class BrainTimelapse extends Plugin {
     this.positions=data.positions && typeof data.positions==='object'?data.positions:{};
     this.memo=new WeakMap();
     this.tr=translator(this.settings);
+    if(!Object.hasOwn(styleNames(this.tr),this.settings.style))this.settings.style=DEFAULTS.style;
     this.registerView(VIEW_TYPE,leaf=>new TimelapseView(leaf,this));
     const open=()=>this.openGraph();
     const name=this.tr('Open graph timelapse','Відкрити таймлапс графа');
@@ -1748,6 +2147,9 @@ class BrainTimelapse extends Plugin {
       if(this.closed)return;
       const {vault,metadataCache}=this.app;
       const refresh=file=>{if(file)this.memo.delete(file);this.refresh();};
+      if(this.app.workspace.on)this.registerEvent(this.app.workspace.on('css-change',()=>{
+        for(const view of this.views())view.player?.refreshTheme();
+      }));
       this.registerEvent(vault.on('create',refresh));
       this.registerEvent(metadataCache.on('changed',refresh));
       this.registerEvent(vault.on('rename',(file,oldPath)=>{
@@ -1782,6 +2184,12 @@ class BrainTimelapse extends Plugin {
   configure(key,value){
     const before=this.tr;
     this.settings={...this.settings,[key]:value};
+    if(key==='style'){
+      // Reuse the already indexed graph. No vault scan, worker or layout change.
+      for(const view of this.views())if(view.player)view.show(view.player.graph);
+      this.persist();
+      return;
+    }
     if(key==='colors'){
       clearTimeout(this.colorTimer);
       this.colorTimer=setTimeout(()=>{
@@ -1883,8 +2291,7 @@ class BrainTimelapse extends Plugin {
       for(const n of graph.nodes)n.p=positions[n.path];
       // The color debounce can finish while the worker is running.
       graph.groups.forEach((g,i)=>{
-        const value=this.settings.colors[g.name];
-        g.color=validColor(value)?value:palette(i);
+        Object.assign(g,groupColor(this.settings.colors[g.name],i));
       });
       for(const view of this.views()){
         if(!view.visible)continue;

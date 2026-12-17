@@ -342,3 +342,143 @@ void main(){
  gl_PointSize=scale*clamp(54.+117.*strength,22.,180.);
  spark=vec4(noteColor(info.x),strength);
 }`;
+
+// Classic and Constellation draw directly over a cached sky. No postprocessing pass.
+const quietSky=`
+in vec2 uv;
+uniform float stars;
+void main(){
+  vec2 p=(uv-vec2(.55,.53))*vec2(res.x/res.y,1.);
+  float light=exp(-2.2*dot(p,p));
+  float warp=noise(p*3.+52.)-.5;
+  float cloud=0.;
+  for(float k=1.;k<=64.;k*=2.){
+    cloud+=(noise((p*vec2(4.,6.)+vec2(warp,p.x*.72))*k+17.)-.5)/pow(k,.55);
+  }
+  float band=exp(-8.*sq(p.y-.38*p.x+warp*.45));
+  float haze=light*band*max(0.,.59+cloud);
+  vec3 classic=vec3(.016,.031,.067)+light*vec3(.016,.041,.08)+haze*vec3(.014,.047,.085);
+  vec3 sky=vec3(.009,.013,.047)+vec3(.02,.042,.099)*light+
+    vec3(.039,.043,.1)*haze+.012*vec3(1.,.51,.85)*band;
+  vec3 col=mix(classic,sky,stars);
+  vec2 pixel=gl_FragCoord.xy;
+  float grainValue=texelFetch(grain,ivec2(pixel)&ivec2(255),0).r;
+  col+=(grainValue-.5)*.012;
+  // Sparse, fixed pinpricks independent of the graph. Small enough to distinguish from notes.
+  for(int j=0;j<2;j++){
+    float pitch=j==0?10.:22.;
+    vec2 cell=pixel/pitch;
+    vec2 id=floor(cell);
+    vec3 random=vec3(noise(id+75.5),noise(id.yx+136.5),noise(id+vec2(21.5,49.5)));
+    float d=length(fract(cell)-.07-.86*random.xy)*pitch;
+    float threshold=(j==0?.79:.87)-stars*(.13+.2*band);
+    float intensity=smoothstep(threshold,1.,random.z)*exp(-d*d*(j==0?2.9:1.55));
+    col+=vec3(.49,.71,1.)*intensity*mix(.36,.64,stars);
+  }
+  frag=vec4(col,1.);
+}`;
+const skyCopy=`
+in vec2 uv;
+uniform sampler2D backdrop;
+void main(){frag=texture(backdrop,uv);}`;
+const quietNodeVS=`
+layout(location=0) in vec4 info;
+layout(location=1) in float phase;
+uniform float stars;
+out vec3 dye;
+out vec4 style;
+out float flare;
+void main(){
+  vec4 pos=source(info.x);
+  vec3 v=view(pos.xyz);
+  float z=max(.1,v.z);
+  float depth=clamp(focus/z,.64,1.55);
+  float pulse=exp(-pos.w*5.)*(.44+.56*smoothstep(0.,.04,pos.w));
+  float crest=activeWave*pow(.5+.5*cos(length(pos.xyz)*8.-time*4.),6.);
+  float r=info.y*pow(5.3/max(.2,focus),.62)*pow(depth,1.12);
+  r*=mix(1.,.73,late)*(1.+.69*pulse+.10*crest);
+  r=clamp(r,info.z>.5?2.9:1.65,17.);
+  float bright=(.89+.08*sin(time*1.6+phase))*(.63+.37*depth);
+  bright*=mix(1.,mix(1.,.73,late),info.w);
+  dye=noteColor(info.x)*matchTopic(info.x)*mix(bright,1.,stars);
+  flare=stars*smoothstep(2.7,4.1,info.y)*(.83+.17*sin(phase+time*1.4));
+  style=vec4(info.z,pulse,crest,matchTopic(info.x));
+  gl_Position=clip(project(v),v.z);
+  gl_PointSize=clamp(r*16.*scale,6.,256.);
+}`;
+const classicFS=`
+in vec3 dye;
+in vec4 style;
+void main(){
+  vec2 q=(gl_PointCoord-.5)*16.;
+  float r=length(q);
+  if(r>8.)discard;
+  float halo=(.31*exp(-r*r*.42)+.066*exp(-r*r*.063))*(1.-smoothstep(5.,8.,r));
+  float aa=max(.075,fwidth(r)*.65);
+  float disk=1.-smoothstep(.88-aa,.92+aa,r);
+  float ring=smoothstep(.57-aa,.57+aa,r)*(1.-smoothstep(1.-aa,1.+aa,r));
+  vec3 fill=mix(dye,vec3(style.w),.55*exp(-r*r*2.5)+.19*style.y);
+  vec3 core=mix(fill*disk,dye*ring*1.25,style.x);
+  vec3 fog=dye*halo*(.86+style.y*2.+style.z*.42)*mix(1.,.36,style.x);
+  fog+=dye*style.y*exp(-min(abs(q.x),abs(q.y))*8.)*exp(-r*.34);
+  frag=vec4((core+fog)*(1.+style.y*.52),max(.13*halo,.95*disk)*style.w);
+}`;
+const starFS=`
+in vec3 dye;
+in vec4 style;
+in float flare;
+void main(){
+  vec2 q=abs((gl_PointCoord-.5)*16.);
+  float d=length(q),aa=max(.06,fwidth(d)*.48);
+  float disk=1.-smoothstep(.84-aa,.84+aa,d);
+  float rays=max(0.,1.-min(q.x,q.y)/(.115+aa))*max(0.,1.-d/(1.+5.8*flare));
+  float ring=smoothstep(.52-aa,.52+aa,d)*(1.-smoothstep(1.-aa,1.+aa,d));
+  float alpha=mix(max(disk,rays),ring,style.x);
+  vec3 star=mix(dye,vec3(style.w),(.27+.66*flare)*(1.-style.x));
+  frag=vec4(star*alpha,mix(alpha,min(1.,disk+ring),style.x)*style.w);
+}`;
+const quietLinkVS=`
+layout(location=0) in vec4 ids;
+layout(location=1) in vec4 ctrl;
+layout(location=2) in vec4 tip;
+out vec3 tint;
+out vec3 flow;
+void main(){
+  vec4 a=source(ids.x),b=source(ids.y);
+  vec3 p=view(a.xyz),q=view(b.xyz);
+  vec2 from=project(p),to=project(q);
+  vec2 d=to-from;
+  float u=float(gl_VertexID/2),side=float(gl_VertexID%2)*2.-1.;
+  vec2 perp=normalize(vec2(-d.y,d.x)+.0001);
+  gl_Position=clip(mix(from,to,u)+side*perp/scale,min(p.z,q.z));
+  float lit=max(matchTopic(ids.x),matchTopic(ids.y));
+  tint=mix(noteColor(ids.x),noteColor(ids.y),u)*ctrl.w*lit;
+  flow=vec3((b.w-tip.w)*2.2-u,side,lit);
+}`;
+const quietLinkFS=`
+in vec3 tint;
+in vec3 flow;
+uniform float stars;
+void main(){
+  float edge=1.-smoothstep(.0,1.,abs(flow.y));
+  float flash=exp(-abs(flow.x)*11.);
+  float lit=smoothstep(-.05,.10,flow.x);
+  vec3 color=mix(tint,tint.bgr*.18+tint*.54+vec3(.024,.043,.085)*flow.z,stars);
+  frag=vec4(color*edge*(lit+flash*mix(2.9,.45,stars)),0.);
+}`;
+const fogVS=`
+layout(location=0) in vec4 info;
+out vec3 tint;
+void main(){
+  vec4 pos=source(info.x);
+  vec3 v=view(pos.xyz);
+  gl_Position=clip(project(v),v.z);
+  gl_PointSize=scale*clamp(740./max(v.z,.2),70.,400.)*(1.+.45*exp(-4.*pos.w));
+  tint=noteColor(info.x)*mix(.013,.009,info.w)*mix(1.,.25,late)*matchTopic(info.x);
+}`;
+const fogFS=`
+in vec3 tint;
+void main(){
+  vec2 q=gl_PointCoord*2.-1.;
+  frag=vec4(tint*exp(-dot(q,q)*5.5),0.);
+}`;

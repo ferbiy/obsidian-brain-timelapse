@@ -15,6 +15,13 @@ Run on Obsidian desktop 1.5.0 and a current version. Record the app and installe
 - **test-vault** should show eight folders, 1,500 notes and 3,069 unique links once indexed. Check the daily log's 360 points on the outer spiral. Inspect any count mismatch using Obsidian's resolved links, including Markdown links. Early years should pass quickly and the last two years should occupy most of playback.
 - Try a small split pane, a detached window, dark and light themes, and a high-DPI screen. Check legend scrolling, collapsing, group highlighting and readable controls. The label of a note with markup-like punctuation must remain plain text.
 
+## Styles
+
+1. With fresh settings, expect Classic. Pause halfway and select a group. Use the tab menu to switch through Flat, Constellation, Ink and Wow. Check that the date, counters, time and group selection stay the same. Compare with the [synthetic examples](styles/sheet.jpg).
+2. Try play, pause, slider, legend, hover and opening a note in each style. Pan and center Flat and Ink. Rotate and reset the three orbiting views. Scroll to zoom in all five.
+3. Switch light and dark themes while paused. Check Flat against the theme background and graph colors, and Ink for dark strokes on light paper or pale strokes on dark paper. Check that a custom group color stays selected in every style.
+4. Change **Style** in plugin settings while playing. Check that playback continues, the tab selector updates and reopening the vault remembers the choice.
+
 ## Live changes and dates
 
 1. In the tiny vault create a root file named `2020_02_29 trial.md` with `date: 2018-03-04` in YAML, `2003-01-02` in its body and a link to an existing note. It should appear in March 2018 as a solid point near its neighbour. Remove the property to see February 2020.

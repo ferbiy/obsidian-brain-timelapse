@@ -1,5 +1,7 @@
 // Adapted from the supplied WebGL2 scene. Every instance owns its canvas and GPU state.
-function makeScene(canvas, graph, quality, force2D=false) {
+function makeScene(canvas, graph, quality, style, force2D=false) {
+  const planar=planarStyle(style),stars=style==='constellation',quiet=style!=='wow';
+  let panX=0,panY=0;
   let edges,events,poses,colors;
   const H=1080, focal=1530, TAU=2*Math.PI;
   let W,ox,oy,pad,selection=-1,angles=null,zoom=1,view;
@@ -15,12 +17,18 @@ function makeScene(canvas, graph, quality, force2D=false) {
   const rand=()=>((state=Math.imul(state,1664525)+1013904223>>>0)/4294967296);
   const gauss=()=>sqrt(-2*Math.log(1-rand()))*cos(TAU*rand());
   function setColors(groups) {
-    const linear=groups.map(g=>g.color.slice(1).match(/../g).map(x=>max(.012,pow(parseInt(x,16)/255,1.8))));
+    const linear=groups.map(g=>g.color.slice(1).match(/../g).map(x=>max(.012,pow(parseInt(x,16)/255,quiet?1:1.8))));
     for(const [i,n] of events.entries()){
       n.hex=groups[n.category].color;
       colors.set(linear[n.category],i*4);
     }
     engine?.recolor?.();
+  }
+  function pointRadius(n){
+    const degree=min(n.degree,18);
+    if(stars)return (n.ring?1.45:1.76)+.16*degree+.29*sqrt(max(0,degree-5));
+    if(planar)return (n.ring?2.45:3.15)+sqrt(degree)*.74;
+    return (n.ring?2.25:2.86)+sqrt(degree)*.54;
   }
   function setGraph(next){
     const indices=new Map(next.groups.map((g,i)=>[g.name,i]));
@@ -29,7 +37,7 @@ function makeScene(canvas, graph, quality, force2D=false) {
     events=next.nodes.map(n=>({
       ...n,pos:n.p.slice(0,3),category:indices.get(n.group),phase:rand()*TAU,
       start:add(mul(n.p.slice(0,3),.85),mul(dir(),.09)),bend:mul(dir(),.076),
-      radius:(n.ring ? .009 : .012)+.00155*sqrt(min(28,n.degree))
+      radius:quiet ? pointRadius(n) : (n.ring ? .009 : .012)+.00155*sqrt(min(28,n.degree))
     }));
     poses=new Float32Array(512*Math.ceil(events.length/128));
     colors=new Float32Array(poses.length);
@@ -44,10 +52,10 @@ function makeScene(canvas, graph, quality, force2D=false) {
     for(const n of events) {
       const age=t-n.t;
       if(age<0)break;
-      const u=1-pow(1-clamp(age/.94),3),bend=4*u*(1-u),j=count*4;
+      const u=1-pow(1-clamp(age/(quiet?.78:.94)),3),bend=4*u*(1-u),j=count*4;
       for(let k=0;k<3;k++){
         const anchor=n.source>=0?mix(poses[n.source*4+k],n.pos[k],.075):n.start[k];
-        poses[j+k]=mix(anchor,n.pos[k],u)+bend*n.bend[k]+.006*sin(n.phase+k*2.35+t*.74);
+        poses[j+k]=mix(anchor,n.pos[k],u)+bend*n.bend[k]+(quiet?0:.006*sin(n.phase+k*2.35+t*.74));
       }
       poses[j+3]=age;
       recent+=max(0,1-age/.6);
@@ -61,7 +69,9 @@ function makeScene(canvas, graph, quality, force2D=false) {
     return [e*a-f*d*b,-f*c,e*b+f*d*a, f*a+e*d*b,e*c,f*b-e*d*a,-c*b,d,c*a];
   }
   const proj=(r,x,y,z)=>[x*r[0]+y*r[1]+z*r[2],x*r[3]+y*r[4]+z*r[5],x*r[6]+y*r[7]+z*r[8]];
-  const flight=t=>[.077*(t-60),.48+.18*sin(.212*t),.11+.17*cos(.18*t+.6)];
+  const flight=t=>stars ? [.024*(t-60)-.18,.56+.1*sin(t*.097),-.1+.13*cos(t*.084)] :
+    quiet ? [.046*(t-60)-.10,.48+.17*sin(t*.167-.6)-.09*clamp((t-47)/13),.139+.125*cos(.132*t)] :
+    [.077*(t-60),.48+.18*sin(.212*t),.11+.17*cos(.18*t+.6)];
   // Sample bounds lazily. Symmetric smoothing also works when seeking backwards.
   const track=new Map();
   function bounds(t,r) {
@@ -76,7 +86,24 @@ function makeScene(canvas, graph, quality, force2D=false) {
     }
     return [(x0+x1)/2,(y0+y1)/2,max(near+1.05,(x1-x0)/(2*sx),(y1-y0)/(2*sy))];
   }
+  // Flat and Ink project the same saved coordinates onto a stationary plane.
+  // Panning and zooming never change the projection or introduce perspective.
+  function planarCamera(){
+    const r=basis(style==='ink'?[.16,.64,.04]:[-.09,.55,-.03]);
+    if(!track.has('plane')){
+      let left=Infinity,right=-Infinity,bottom=Infinity,top=-Infinity;
+      for(const n of events){
+        const [x,y]=proj(r,...n.pos);
+        left=min(left,x);right=max(right,x);bottom=min(bottom,y);top=max(top,y);
+      }
+      const fit=min((W-pad)*.89/max(1.05,right-left),H*.72/max(.86,top-bottom));
+      track.set('plane',{x:(left+right)/2,y:(top+bottom)/2,fit});
+    }
+    const {x,y,fit}=track.get('plane');
+    return {r,eye:[x,y,1],fit:fit/zoom};
+  }
   function camera(t) {
+    if(planar)return planarCamera();
     const r=basis(angles||flight(t));
     if(angles)return {r,eye:angles.eye,focus:angles.eye[2]};
     const eye=[0,0,0];
@@ -93,6 +120,12 @@ function makeScene(canvas, graph, quality, force2D=false) {
     return {r,eye,focus:eye[2]};
   }
   function orbit(dx,dy,wheel=0) {
+    if(planar){
+      panX+=dx*H/canvas.clientHeight;
+      panY+=dy*H/canvas.clientHeight;
+      zoom=clamp(zoom*Math.exp(clamp(wheel*.0012,-.5,.5)),.09,4);
+      return;
+    }
     if(!angles){
       angles=flight(frame.t);
       angles.target=[0,1,2].map(j=>view.eye[0]*view.r[j]+view.eye[1]*view.r[j+3]);
@@ -107,10 +140,14 @@ function makeScene(canvas, graph, quality, force2D=false) {
   function project(i) {
     const j=i*4;
     const [x,y,z]=proj(view.r,poses[j],poses[j+1],poses[j+2]);
+    if(planar){
+      const size=events[i].radius*pow(zoom,-.55)*(1+.4*Math.exp(-poses[j+3]*5));
+      return [ox+panX+view.fit*(x-view.eye[0]),oy+panY-view.fit*(y-view.eye[1]),size];
+    }
     const depth=view.eye[2]-z;
     if(depth<=.055)return null;
     const f=focal/depth;
-    return [ox+f*(x-view.eye[0]),oy-f*(y-view.eye[1]),clamp(events[i].radius*f,2.1,48)];
+    return [ox+f*(x-view.eye[0]),oy-f*(y-view.eye[1]),quiet ? clamp(events[i].radius*pow(5.3/depth,.7),1.6,17):clamp(events[i].radius*f,2.1,48)];
   }
   function pick(px,py) {
     const scale=H/canvas.clientHeight;
@@ -124,33 +161,8 @@ function makeScene(canvas, graph, quality, force2D=false) {
     }
     return hit;
   }
-  function basic(canvas) {
-    const c=canvas.getContext('2d',{alpha:false});
-    return {mode:'Canvas 2D',resize(){},paint(){
-      c.setTransform(canvas.width/W,0,0,canvas.height/H,0,0);
-      const bg=c.createRadialGradient(ox,oy,0,ox,oy,max(H,W)*.64);
-      bg.addColorStop(0,'#11283f');bg.addColorStop(1,'#030610');
-      c.fillStyle=bg;c.fillRect(0,0,W,H);
-      const pts=Array.from({length:frame.count},(_,i)=>project(i));
-      c.lineWidth=1.35;
-      for(let i=0;i<frame.links;i++){
-        const [a,b]=edges[i],p=pts[a],q=pts[b];
-        if(!p||!q)continue;
-        c.globalAlpha=selection<0||events[b].category===selection||events[a].category===selection?.31:.025;
-        c.strokeStyle=events[b].hex;
-        c.beginPath();c.moveTo(p[0],p[1]);c.quadraticCurveTo((p[0]+q[0])*.5+14,(p[1]+q[1])*.5-23,q[0],q[1]);c.stroke();
-      }
-      for(const [i,p] of pts.entries()){
-        if(!p)continue;
-        const [x,y,r]=p,n=events[i];
-        c.globalAlpha=selection<0||n.category===selection?1:.13;
-        c.strokeStyle=c.fillStyle=n.hex;
-        c.lineWidth=max(1.6,r*.35);
-        c.beginPath();c.arc(x,y,max(3,r),0,TAU);
-        if(n.approx)c.stroke();else c.fill();
-      }
-      c.globalAlpha=1;
-    }};
+  function basic(target) {
+    return drawingSurface(target,style,frame,()=>({events,edges,project,width:W,height:H,selection}));
   }
   function makeBuffers(){
     const cells=[],tiny=[],extra=[],roots=[],synapses=[];
@@ -160,13 +172,13 @@ function makeScene(canvas, graph, quality, force2D=false) {
     function mote(p,i,r,flux,type,c){
       (++serial%3?extra:tiny).push(...p,i,rand()*TAU,r,flux,type,...c);
     }
-    for(let i=0;i<8000;i++){
+    for(let i=0;i<(quiet?0:8000);i++){
       const p=[gauss()*2.55,gauss()*1.38,(rand()-.6)*6];
       mote(p,0,.62+rand()**5*3.2,.044+rand()**4*.33,2,loc([.19,.33,.72],[.42,.84,.96],rand()));
     }
     for(const [i,n] of events.entries()){
       cells.push(i,n.radius,+n.approx,+n.ring,n.phase);
-      const density=min(n.ring?47:23,Math.ceil(65000/events.length));
+      const density=stars?0:quiet?min(n.ring?22:9,Math.ceil(30000/events.length)):min(n.ring?47:23,Math.ceil(65000/events.length));
       for(let j=0;j<density;j++){
         const s=(.017+.22*rand()**1.5)*(n.ring?.69:1.);
         let p=[gauss()*s,gauss()*s,gauss()*s];
@@ -174,7 +186,7 @@ function makeScene(canvas, graph, quality, force2D=false) {
         mote(p,i,.65+rand()**3*1.8,.045+rand()**2*.49,+n.ring,c);
       }
       // Tapered dendrites are confined to the vicinity of their own soma.
-      const count=n.ring?0:min(6,Math.ceil(11000/events.length));
+      const count=quiet||n.ring?0:min(6,Math.ceil(11000/events.length));
       for(let j=0;j<count;j++){
         const arm=dir(),side=norm(cross(arm,dir()));
         const length=.065*(.7+rand()*.88);
@@ -195,6 +207,12 @@ function makeScene(canvas, graph, quality, force2D=false) {
     }
     for(const [a,b] of edges){
       const from=events[a],to=events[b],ring=from.ring;
+      if(quiet){
+        const hub=max(from.degree,to.degree);
+        const strength=from.ring||to.ring?.06:max(.07,.22*sqrt(12/max(12,hub)));
+        synapses.push(a,b,0,0,0,0,0,strength,0,0,0,rand()*.11,0,0,0,0,0);
+        continue;
+      }
       const axis=norm(add(to.pos,mul(from.pos,-1))),d=dist(from.pos,to.pos);
       const normal=norm(cross(axis,dir()));
       const bend=mul(normal,(.025+d*.14)*(.65+.61*rand()));
@@ -239,10 +257,13 @@ function makeScene(canvas, graph, quality, force2D=false) {
       }
       const info={prog,map};return info;
     }
-    const cell=pipeline(cellVS,cellFS),strand=pipeline(fiberVS,fiberFS);
-    const mote=pipeline(motesVS,motesFS),sky=pipeline(quad,atmosphere);
-    const impulse=pipeline(impulseVS,glintFS),ignition=pipeline(ignitionVS,glintFS);
-    const down=pipeline(quad,shrink),final=pipeline(quad,finish);
+    const cell=quiet?pipeline(quietNodeVS,stars?starFS:classicFS):pipeline(cellVS,cellFS);
+    const strand=quiet?pipeline(quietLinkVS,quietLinkFS):pipeline(fiberVS,fiberFS);
+    const fog=quiet&&!stars?pipeline(fogVS,fogFS):null;
+    const backdrop=quiet?pipeline(quad,skyCopy):null;
+    const mote=stars?null:pipeline(motesVS,motesFS),sky=pipeline(quad,quiet?quietSky:atmosphere);
+    const impulse=!quiet&&pipeline(impulseVS,glintFS),ignition=!quiet&&pipeline(ignitionVS,glintFS);
+    const down=!quiet&&pipeline(quad,shrink),final=!quiet&&pipeline(quad,finish);
     const empty=gl.createVertexArray();
     arrays.push(empty);
     function buffer(widths,instanced=false){
@@ -307,7 +328,7 @@ function makeScene(canvas, graph, quality, force2D=false) {
       gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,128,poses.length/512,gl.RED,gl.UNSIGNED_BYTE,influence);
     }
     textures.push(random,positionMap,categories,pigments);
-    let targets=[],w,h,high;
+    let targets=[],w,h,high,skyDirty;
     function release(){
       for(const t of targets){gl.deleteTexture(t.tex);gl.deleteFramebuffer(t.fb);}
       for(const obj of textures)gl.deleteTexture(obj);
@@ -325,6 +346,11 @@ function makeScene(canvas, graph, quality, force2D=false) {
     function resize(quality){
       high=quality==='high';w=canvas.width;h=canvas.height;
       for(const t of targets){gl.deleteTexture(t.tex);gl.deleteFramebuffer(t.fb)}
+      if(quiet){
+        targets=[target(w,h,gl.RGBA8)];
+        skyDirty=true;
+        return;
+      }
       targets=[0,1,2,3,4].map(k=>target(max(1,w>>k),max(1,h>>k)));
       targets.push(target(max(1,w>>2),max(1,h>>2)));
     }
@@ -341,7 +367,7 @@ function makeScene(canvas, graph, quality, force2D=false) {
       gl.useProgram(shader.prog);uniforms=shader.map;
       const u=uniforms;
       const values={time:frame.t,late:frame.late,focus:v.focus,activeWave:frame.activity,
-        beat:frame.wave,highMode:+high,store,scale:h/H};
+        beat:frame.wave,highMode:+high,stars:+stars,store:quiet?1:store,scale:h/H};
       for(const name in values)if(u[name])gl.uniform1f(u[name],values[name]);
       if(u.screen)gl.uniform2f(u.screen,W,H);
       if(u.origin)gl.uniform2f(u.origin,ox,oy);
@@ -366,6 +392,26 @@ function makeScene(canvas, graph, quality, force2D=false) {
       gl.bindVertexArray(vao);gl.drawArraysInstanced(gl.TRIANGLE_STRIP,0,2*(k+1),count);
     }
     function triangle(){gl.bindVertexArray(empty);gl.drawArrays(gl.TRIANGLES,0,3)}
+    function paintQuiet(v,n){
+      if(skyDirty){
+        bindTarget(targets[0]);use(sky,v);triangle();
+        skyDirty=false;
+      }
+      bindTarget(null);use(backdrop,v);sampler('backdrop',targets[0].tex,0);triangle();
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.ONE_MINUS_DST_COLOR,gl.ONE);
+      if(!stars){
+        if(high){use(fog,v);points(neurons,frame.count);}
+        use(mote,v);points(m1,n.base);
+        if(high)points(m2,n.extra);
+      }
+      use(strand,v);
+      gl.bindVertexArray(curves);
+      gl.drawArraysInstanced(gl.TRIANGLE_STRIP,0,4,frame.links);
+      gl.blendFunc(gl.ONE,gl.ONE_MINUS_SRC_ALPHA);
+      use(cell,v);points(neurons,frame.count);
+      gl.disable(gl.BLEND);
+    }
     function paint(v){
       const n=events[frame.count-1];
       gl.activeTexture(gl.TEXTURE0);
@@ -373,6 +419,7 @@ function makeScene(canvas, graph, quality, force2D=false) {
       gl.bindTexture(gl.TEXTURE_2D,positionMap);
       gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,128,poses.length/512,gl.RGBA,gl.FLOAT,poses);
       gl.disable(gl.BLEND);
+      if(quiet)return paintQuiet(v,n);
       bindTarget(targets[5]);use(sky,v);triangle();
       bindTarget(targets[0]);
       gl.clearColor(0,0,0,0);gl.clear(gl.COLOR_BUFFER_BIT);
@@ -401,9 +448,9 @@ function makeScene(canvas, graph, quality, force2D=false) {
       for(let k=0;k<4;k++)sampler('small'+k,targets[k+1].tex,k+2);
       sampler('atmo',targets[5].tex,6);triangle();
     }
-    return {resize,paint,release,uploadGraph,recolor,mode:floatOK?'WebGL2 HDR':'WebGL2 LDR'};
+    return {resize,paint,release,uploadGraph,recolor,mode:quiet?'WebGL2 '+style:floatOK?'WebGL2 HDR':'WebGL2 LDR'};
   }
-  const gl=force2D ? null : canvas.getContext('webgl2',{alpha:false,antialias:false,depth:false,stencil:false});
+  const gl=force2D || planar ? null : canvas.getContext('webgl2',{alpha:false,antialias:false,depth:false,stencil:false});
   let engine,previousSize,overlay,bufferSeed;
   setGraph(graph);
   function resize(nextQuality) {
@@ -411,6 +458,7 @@ function makeScene(canvas, graph, quality, force2D=false) {
     const size=[w,h,nextQuality,canvas.ownerDocument.defaultView.devicePixelRatio].join('/');
     if(size===previousSize)return;
     previousSize=size;
+    quality=nextQuality;
     W=H*w/h;
     pad=w>640 ? min(W*.27,208*H/h) : 0;
     ox=(W+pad)/2;
@@ -423,6 +471,7 @@ function makeScene(canvas, graph, quality, force2D=false) {
     engine.resize(nextQuality);
   }
   function dispose() {
+    if(!gl)engine?.release?.();
     if(gl && !gl.isContextLost()){
       engine?.release?.();
       gl.getExtension('WEBGL_lose_context')?.loseContext();
@@ -468,7 +517,8 @@ function makeScene(canvas, graph, quality, force2D=false) {
   }
   return {paint,pick,orbit,resize,dispose,setColors,setGraph,contextLost,contextRestored,
     get mode(){return engine.mode;},
-    reset(){angles=null;zoom=1;},
+    reset(){angles=null;zoom=1;panX=panY=0;},
+    refreshTheme(){if(planar){previousSize=null;resize(quality);}},
     select(i){selection=i;},
     screenPoint(i){return project(i)?.map(x=>x*canvas.clientHeight/H);}
   };

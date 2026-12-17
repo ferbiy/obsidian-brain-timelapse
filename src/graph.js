@@ -2,7 +2,7 @@ const { Plugin, ItemView, PluginSettingTab, Setting, Notice, TFile, normalizePat
 const DEFAULTS = {
   keys: 'date, created, date_created, dates, published',
   excluded: '_templates, templates', groupBy: 'folder', language: 'en',
-  duration: 60, quality: 'auto', colors: {}
+  duration: 60, style: 'classic', quality: 'auto', colors: {}
 };
 const PALETTE = ['#ff7960','#48baff','#ff506d','#b089ff','#43edd3',
   '#f774c4','#ffc074','#618eff','#a5ffac','#c0d0e4'];
@@ -77,11 +77,15 @@ function classify(file, meta, settings, excluded) {
   const group = settings.groupBy === 'tag' ? tag || '(untagged)' : parts[0] || '(root)';
   return {group, sub:parts[1] || ''};
 }
+function groupColor(value,index) {
+  const custom=validColor(value);
+  return {custom,color:custom?value:palette(index)};
+}
 function groupList(nodes, colors) {
   const sizes = new Map();
   for (const n of nodes) sizes.set(n.group, (sizes.get(n.group)||0) + 1);
   return [...sizes].sort(([a],[b]) => a < b ? -1 : a > b ? 1 : 0)
-    .map(([name,size], i) => ({name, size, color:validColor(colors[name]) ? colors[name] : palette(i), links:0}));
+    .map(([name,size], i) => ({name, size, ...groupColor(colors[name],i), links:0}));
 }
 async function readGraph(app, settings, memo=new WeakMap(), cancelled=()=>false) {
   const {vault, metadataCache:cache} = app;
