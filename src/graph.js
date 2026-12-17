@@ -150,3 +150,20 @@ function timing(nodes, edges) {
   }
   return months;
 }
+
+// Hash only the inputs that affect the view. Colors are uploaded independently.
+function graphHash({nodes,edges},settings){
+  let hash=2166136261;
+  function add(value){hash=Math.imul(hash^value,16777619);}
+  function string(value){
+    add(value.length);
+    for(let i=0;i<value.length;i++)add(value.charCodeAt(i));
+  }
+  string(settings.language);string(settings.groupBy);string(settings.quality);
+  add(settings.duration);add(nodes.length);add(edges.length);
+  for(const n of nodes){
+    string(n.path);string(n.date);string(n.group);string(n.sub);add(+n.approx);
+  }
+  for(const [a,b] of edges){add(a);add(b);}
+  return hash>>>0;
+}

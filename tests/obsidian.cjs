@@ -1,7 +1,7 @@
 // Minimal host surface for Node and the offline Chromium harness.
 function mockObsidian() {
   class Plugin {
-    constructor(app){this.app=app;this.cleanups=[];this.commands={};}
+    constructor(app){this.app=app;this.cleanups=[];this.commands={};this.writes=0;}
     register(fn){this.cleanups.push(fn);}
     registerEvent(ref){this.register(ref);}
     addCommand(c){this.commands[c.id]=c;return c;}
@@ -9,7 +9,7 @@ function mockObsidian() {
     addRibbonIcon(icon,name,fn){this.open=fn;return document.createElement('button');}
     addSettingTab(tab){this.tab=tab;}
     async loadData(){return this.saved;}
-    async saveData(data){this.saved=structuredClone(data);}
+    async saveData(data){this.writes++;this.saved=structuredClone(data);}
   }
   class ItemView {
     constructor(leaf){this.app=leaf.app;this.contentEl=document.querySelector('main');}

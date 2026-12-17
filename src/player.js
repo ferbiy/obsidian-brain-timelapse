@@ -1,12 +1,32 @@
-function translator(settings, doc) {
-  const uk = settings.language==='uk' || (settings.language==='auto' && /^uk\b/i.test(doc.documentElement.lang));
-  return (en,ua)=>uk ? ua : en;
+function appLanguage(){
+  const {getLanguage,moment}=require('obsidian');
+  for(const read of [()=>getLanguage?.(),()=>moment?.locale?.(),()=>localStorage.getItem('language')]){
+    try {
+      const language=read();
+      if(typeof language==='string' && language.trim())return language;
+    } catch { /* Older hosts and restricted storage can lack these APIs. */ }
+  }
+  return 'en';
+}
+function translator(settings) {
+  const language=settings.language==='auto'?appLanguage():settings.language;
+  return (en,ua)=>/^uk(?:[-_]|$)/i.test(language)?ua:en;
+}
+function empty(el){
+  if(el.empty)el.empty();
+  else el.replaceChildren();
 }
 function element(parent, tag, cls, text) {
-  const el=parent.ownerDocument.createElement(tag);
-  if(cls)el.className='bt-'+cls;
+  const name=cls?'bt-'+cls:'';
+  let el;
+  if(tag==='div' && parent.createDiv)el=parent.createDiv(name?{cls:name}:{});
+  else if(parent.createEl)el=parent.createEl(tag,name?{cls:name}:{});
+  else {
+    el=parent.ownerDocument.createElement(tag);
+    if(name)el.className=name;
+    parent.append(el);
+  }
   if(text!==undefined)el.textContent=text;
-  parent.append(el);
   return el;
 }
 function label(el,name) {
@@ -17,7 +37,7 @@ function formatTime(seconds) {
   return Math.floor(seconds/60)+':'+String(Math.floor(seconds%60)).padStart(2,'0');
 }
 function createPlayer(root, graph, settings, openNote, previous={}, force2D=false) {
-  const doc=root.ownerDocument, win=doc.defaultView, tr=translator(settings,doc);
+  const doc=root.ownerDocument, win=doc.defaultView, tr=translator(settings);
   const duration=settings.duration;
   const months=tr('January February March April May June July August September October November December',
     'Січень Лютий Березень Квітень Травень Червень Липень Серпень Вересень Жовтень Листопад Грудень').split(' ');
@@ -25,7 +45,7 @@ function createPlayer(root, graph, settings, openNote, previous={}, force2D=fals
   let last=0, raf=0, drag=null, hover=null, disposed=false, selected=-1, slow=0;
   let choice=previous.choice ?? settings.quality;
   let quality=choice==='auto' ? (graph.nodes.length>3500?'low':'high') : choice;
-  root.replaceChildren();
+  empty(root);
   let canvas=element(root,'canvas','scene');
   let scene;
   try {
@@ -35,7 +55,7 @@ function createPlayer(root, graph, settings, openNote, previous={}, force2D=fals
     canvas=element(root,'canvas','scene');
     scene=makeScene(canvas,graph,'low',true);
   }
-  const fallback=scene.mode==='Canvas 2D';
+  let fallback=scene.mode==='Canvas 2D';
   canvas.setAttribute('aria-label',tr('Drag to orbit, scroll to zoom, click a note to open it','Тягніть для обертання, прокручуйте для масштабу, натисніть на нотатку, щоб відкрити її'));
   const info=element(root,'div','info');
   const year=element(info,'div','year');
@@ -65,32 +85,43 @@ function createPlayer(root, graph, settings, openNote, previous={}, force2D=fals
   cameraMode(false);
   const select=element(tools,'select','quality');
   label(select,tr('Quality','Якість'));
-  for(const [key,name] of Object.entries(fallback ? {low:'Canvas 2D'} :
-    {auto:tr('Auto','Авто'), high:tr('High','Висока'), low:tr('Low','Низька')})) {
-    element(select,'option',null,name).value=key;
+  function updateQualityMenu(){
+    fallback=scene.mode==='Canvas 2D';
+    empty(select);
+    for(const [key,name] of Object.entries(fallback ? {low:'Canvas 2D'} :
+      {auto:tr('Auto','Авто'), high:tr('High','Висока'), low:tr('Low','Низька')})) {
+      element(select,'option',null,name).value=key;
+    }
+    select.disabled=fallback;
+    select.value=fallback?'low':choice;
   }
-  select.disabled=fallback;
-  select.value=fallback?'low':choice;
+  updateQualityMenu();
   const legend=element(root,'div','legend');
   const heading=button(legend,'heading',tr('Toggle legend','Показати або сховати легенду'),'chevron-down');
   element(heading,'span',null,settings.groupBy==='tag'?tr('Tags','Теги'):tr('Folders','Папки'));
   const entries=element(legend,'div','entries');
-  const items=graph.groups.map((g,i)=>{
-    const name=g.name==='(root)'?tr('(root)','(корінь)'):g.name==='(untagged)'?tr('(untagged)','(без тегу)'):g.name;
-    const b=button(entries,'group',name);
-    b.setAttribute('aria-pressed','false');
-    element(b,'i','dot').style.setProperty('--bt-dot',g.color);
-    element(b,'span',null,name);
-    element(b,'small',null,g.size);
-    b.onclick=()=>{
-      selected=selected===i?-1:i;
-      scene.select(selected);
-      entries.classList.toggle('bt-filtered',selected>=0);
-      items.forEach((item,j)=>item.setAttribute('aria-pressed',String(j===selected)));
-      draw();
-    };
-    return b;
-  });
+  let items;
+  function refreshLegend(){
+    empty(entries);
+    entries.classList.toggle('bt-filtered',selected>=0);
+    items=graph.groups.map((g,i)=>{
+      const name=g.name==='(root)'?tr('(root)','(корінь)'):g.name==='(untagged)'?tr('(untagged)','(без тегу)'):g.name;
+      const b=button(entries,'group',name);
+      b.setAttribute('aria-pressed',String(selected===i));
+      element(b,'i','dot').style.setProperty('--bt-dot',g.color);
+      element(b,'span',null,name);
+      element(b,'small',null,g.size);
+      b.onclick=()=>{
+        selected=selected===i?-1:i;
+        scene.select(selected);
+        entries.classList.toggle('bt-filtered',selected>=0);
+        items.forEach((item,j)=>item.setAttribute('aria-pressed',String(j===selected)));
+        draw();
+      };
+      return b;
+    });
+  }
+  refreshLegend();
   const key=element(legend,'div','key');
   element(key,'i','dot');
   element(key,'span',null,tr('≈ approximate date','≈ приблизна дата'));
@@ -114,7 +145,7 @@ function createPlayer(root, graph, settings, openNote, previous={}, force2D=fals
   const elapsed=element(clock,'b');
   element(clock,'span',null,' / '+formatTime(duration));
   function markTrack() {
-    ticks.replaceChildren();bars.replaceChildren();
+    empty(ticks);empty(bars);
     const length=track.clientWidth || 600;
     // Keep the start and favor labels at the beginning of longer year segments.
     const years=graph.months.filter(m=>!m.t || !m.index);
@@ -180,7 +211,7 @@ function createPlayer(root, graph, settings, openNote, previous={}, force2D=fals
   function tick(now) {
     if(!visible || disposed || !playing)return;
     // A queued animation frame may run before the observers report a hidden tab.
-    if(doc.hidden || !root.getClientRects().length){visibility();return;}
+    if(doc.hidden || !root.getClientRects().length){setVisible(false);return;}
     const dt=last?now-last:0;
     last=now;
     if(choice==='auto' && quality==='high' && !fallback){
@@ -235,42 +266,63 @@ function createPlayer(root, graph, settings, openNote, previous={}, force2D=fals
     e.preventDefault();
     scene.orbit(0,0,e.deltaY*(e.deltaMode===1?18:1));cameraMode(true);draw();
   };
-  function visibility() {
-    if(disposed)return;
-    const show=!doc.hidden && intersecting && !!root.getClientRects().length && root.clientWidth>0 && root.clientHeight>0;
-    if(show===visible)return;
+  function setVisible(show) {
+    if(disposed || show===visible)return;
     visible=show;
     play(playing);
-    if(show)draw();
+    if(show)resize();
   }
-  const resize=new win.ResizeObserver(()=>{
-    if(disposed)return;
-    visibility();
-    if(visible){scene.resize(quality);markTrack();draw();}
-  });
-  resize.observe(root);
-  const observer=new win.IntersectionObserver(([entry])=>{intersecting=entry.isIntersecting;visibility();});
-  observer.observe(root);
-  doc.addEventListener('visibilitychange',visibility);
+  function resize(){
+    if(!disposed && visible){scene.resize(quality);markTrack();draw();}
+  }
   function close() {
     if(disposed)return;
     disposed=true;
     win.cancelAnimationFrame(raf);
-    observer.disconnect();resize.disconnect();
-    doc.removeEventListener('visibilitychange',visibility);
     canvas.removeEventListener('webglcontextlost',contextLost);
+    canvas.removeEventListener('webglcontextrestored',contextRestored);
     scene.dispose();
-    root.replaceChildren();
+    empty(root);
   }
-  const player={scene,close,state:()=>({time,playing,choice,visible})};
+  function setGraph(next){
+    const highlighted=graph.groups[selected]?.name;
+    graph=next;
+    selected=graph.groups.findIndex(g=>g.name===highlighted);
+    scene.select(selected);
+    scene.setGraph(graph);
+    if(choice==='auto' && graph.nodes.length>3500 && quality!=='low'){
+      quality='low';
+      scene.resize(quality);
+    }
+    refreshLegend();
+    markTrack();
+    draw();
+  }
+  function recolor(overrides){
+    const groups=graph.groups.map((g,i)=>({
+      ...g, color:validColor(overrides[g.name])?overrides[g.name]:palette(i)
+    }));
+    graph={...graph,groups};
+    items.forEach((b,i)=>b.querySelector('.bt-dot').style.setProperty('--bt-dot',groups[i].color));
+    scene.setColors(groups);
+    draw();
+  }
+  const player={scene,close,setGraph,recolor,setVisible,resize,state:()=>({time,playing,choice,visible})};
   function contextLost(e){
     e.preventDefault();
     if(disposed)return;
-    close();
-    Object.assign(player,createPlayer(root,graph,settings,openNote,{time,choice},true));
+    scene.contextLost(quality);
+    updateQualityMenu();
+    draw();
+  }
+  function contextRestored(){
+    if(disposed)return;
+    scene.contextRestored(quality);
+    updateQualityMenu();
+    draw();
   }
   canvas.addEventListener('webglcontextlost',contextLost);
+  canvas.addEventListener('webglcontextrestored',contextRestored);
   play(!!previous.playing);
-  visibility();
   return player;
 }

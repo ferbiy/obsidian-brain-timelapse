@@ -8,16 +8,58 @@ class TimelapseView extends ItemView {
   }
   getViewType(){return VIEW_TYPE;}
   getDisplayText(){return 'Brain timelapse';}
-  async onOpen(){
+  async onOpen(){this.initializeTimelapse(this.plugin);}
+  initializeTimelapse(plugin){
+    this.stop();
+    this.plugin=plugin;
+    this.fingerprint=null;
+    this.seen=-1;
+    this.visible=false;
+    empty(this.contentEl);
     this.root=element(this.contentEl,'div','view');
     this.contentEl.classList.add('bt-host');
-    this.message(this.plugin.tr('Mapping notes…','Побудова графа…'));
-    this.plugin.refresh();
+    this.message(plugin.tr('Mapping notes…','Побудова графа…'));
+    // Observe the view even while it has only a loading or empty message.
+    const doc=this.root.ownerDocument,win=doc.defaultView;
+    let intersecting=true;
+    const sync=()=>{
+      if(!this.root || this.plugin!==plugin || plugin.closed)return;
+      const visible=intersecting && !doc.hidden && !!this.root.getClientRects().length &&
+        this.root.clientWidth>0 && this.root.clientHeight>0;
+      this.player?.setVisible(visible);
+      if(visible===this.visible)return;
+      this.visible=visible;
+      plugin.visibilityChanged();
+    };
+    const observer=new win.IntersectionObserver(([entry])=>{intersecting=entry.isIntersecting;sync();});
+    const resize=new win.ResizeObserver(()=>{sync();if(this.visible)this.player?.resize();});
+    observer.observe(this.root);
+    resize.observe(this.root);
+    doc.addEventListener('visibilitychange',sync);
+    this.disconnect=()=>{
+      resize.disconnect();
+      observer.disconnect();
+      doc.removeEventListener('visibilitychange',sync);
+    };
+    sync();
+    // Some hosts attach leaf.view only after onOpen returns.
+    queueMicrotask(()=>{if(this.visible && this.plugin===plugin)plugin.visibilityChanged();});
+  }
+  stop(){
+    this.disconnect?.();
+    this.disconnect=null;
+    this.player?.close();
+    this.player=null;
+    this.visible=false;
+  }
+  suspend(){
+    this.stop();
+    if(this.root)this.message(this.plugin.tr('Brain timelapse is disabled.','Brain timelapse вимкнено.'));
   }
   message(text){
     this.player?.close();
     this.player=null;
-    this.root.replaceChildren();
+    empty(this.root);
     element(this.root,'div','message',text);
   }
   show(graph) {
@@ -27,22 +69,29 @@ class TimelapseView extends ItemView {
         'Немає нотаток Markdown для показу. Перевірте виключені папки.'));
       return;
     }
+    const settings=this.plugin.settings;
+    const ui=[settings.language,settings.groupBy,settings.quality,settings.duration].join('/');
+    if(this.player && this.ui===ui){
+      this.player.setGraph(graph);
+      return;
+    }
+    this.ui=ui;
     const state=this.player?.state();
-    if(state && this.lastQuality!==this.plugin.settings.quality)delete state.choice;
-    this.lastQuality=this.plugin.settings.quality;
+    if(state && this.lastQuality!==settings.quality)delete state.choice;
+    this.lastQuality=settings.quality;
     this.player?.close();
-    this.player=createPlayer(this.root,graph,this.plugin.settings,path=>{
+    this.player=createPlayer(this.root,graph,settings,path=>{
       const file=this.app.vault.getAbstractFileByPath(path);
       if(file instanceof TFile)void this.app.workspace.getLeaf('tab').openFile(file);
     },state);
+    this.player.setVisible(this.visible);
   }
   async onClose(){
-    this.player?.close();
-    this.player=null;
+    this.stop();
     this.contentEl.classList.remove('bt-host');
-    this.contentEl.replaceChildren();
+    empty(this.contentEl);
     this.root=null;
-    if(!this.plugin.views().length)this.plugin.stopWork();
+    this.plugin.visibilityChanged();
   }
 }
 
@@ -50,7 +99,7 @@ class TimelapseSettings extends PluginSettingTab {
   constructor(app,plugin){super(app,plugin);this.plugin=plugin;}
   display() {
     const p=this.plugin, s=p.settings, tr=p.tr, el=this.containerEl;
-    el.replaceChildren();
+    empty(el);
     const row=name=>new Setting(el).setName(name);
     const dropdownRow=(key,name,options)=>{
       row(name).addDropdown(d=>d.addOptions(options).setValue(s[key]).onChange(value=>{
@@ -108,15 +157,25 @@ class TimelapseSettings extends PluginSettingTab {
 
 class BrainTimelapse extends Plugin {
   async onload() {
+    this.closed=false;
+    this.ready=false;
+    this.resolved=false;
+    this.revision=0;
+    this.layoutVersion=0;
+    this.full=false;
+    // Resolution can finish before layout readiness, including during loadData.
+    this.registerEvent(this.app.metadataCache.on('resolved',()=>{
+      this.resolved=true;
+      this.refresh();
+    }));
     const data=await this.loadData() || {};
     this.settings={...DEFAULTS,...data.settings};
     for(const key of ['keys','excluded'])if(typeof this.settings[key]!=='string')this.settings[key]=DEFAULTS[key];
     if(!Number.isInteger(this.settings.duration)||this.settings.duration<1||this.settings.duration>3600)this.settings.duration=60;
     if(!this.settings.colors || typeof this.settings.colors!=='object')this.settings.colors={};
     this.positions=data.positions && typeof data.positions==='object'?data.positions:{};
-    this.closed=false;this.ready=false;
     this.memo=new WeakMap();
-    this.tr=translator(this.settings,document);
+    this.tr=translator(this.settings);
     this.registerView(VIEW_TYPE,leaf=>new TimelapseView(leaf,this));
     const open=()=>this.openGraph();
     const name=this.tr('Open graph timelapse','Відкрити таймлапс графа');
@@ -127,29 +186,41 @@ class BrainTimelapse extends Plugin {
       this.refresh(true);
     }});
     this.addSettingTab(new TimelapseSettings(this.app,this));
-    this.register(()=>{this.closed=true;this.stopWork();for(const view of this.views())view.player?.close();});
+    this.register(()=>{
+      this.closed=true;
+      this.stopWork();
+      if(this.colorTimer){
+        clearTimeout(this.colorTimer);
+        this.colorTimer=null;
+        this.persist();
+      }
+      for(const view of this.views())view.suspend();
+    });
     this.app.workspace.onLayoutReady(()=>{
       if(this.closed)return;
       const {vault,metadataCache}=this.app;
       const refresh=file=>{if(file)this.memo.delete(file);this.refresh();};
-      for(const type of ['create','modify'])this.registerEvent(vault.on(type,refresh));
+      this.registerEvent(vault.on('create',refresh));
       this.registerEvent(metadataCache.on('changed',refresh));
-      this.registerEvent(metadataCache.on('resolved',()=>this.refresh()));
       this.registerEvent(vault.on('rename',(file,oldPath)=>{
-        changePaths(this.positions,oldPath,file.path);
-        this.persist();refresh(file);
+        if(changePaths(this.positions,oldPath,file.path))this.persist();
+        refresh(file);
       }));
       this.registerEvent(vault.on('delete',file=>{
-        changePaths(this.positions,file.path,null);
-        this.persist();refresh(file);
+        if(changePaths(this.positions,file.path,null))this.persist();
+        refresh(file);
       }));
+      // A retained view can belong to a previous module instance after a reload.
+      for(const {view} of this.app.workspace.getLeavesOfType(VIEW_TYPE)){
+        if(view?.initializeTimelapse && (view.plugin!==this || !view.disconnect))view.initializeTimelapse(this);
+      }
       this.ready=true;
       this.refresh();
     });
   }
   views(){
     return this.app.workspace.getLeavesOfType(VIEW_TYPE).map(leaf=>leaf.view)
-      .filter(v=>v instanceof TimelapseView && v.root);
+      .filter(v=>v?.plugin===this && v.root && v.initializeTimelapse);
   }
   async openGraph(){
     const ws=this.app.workspace;
@@ -163,7 +234,16 @@ class BrainTimelapse extends Plugin {
   configure(key,value){
     const before=this.tr;
     this.settings={...this.settings,[key]:value};
-    this.tr=translator(this.settings,document);
+    if(key==='colors'){
+      clearTimeout(this.colorTimer);
+      this.colorTimer=setTimeout(()=>{
+        this.colorTimer=null;
+        for(const view of this.views())view.player?.recolor(this.settings.colors);
+        this.persist();
+      },150);
+      return;
+    }
+    this.tr=translator(this.settings);
     if(key==='language'){
       const translateCommand=(command,en,uk)=>{
         if(command)command.name=command.name.replace(before(en,uk),this.tr(en,uk));
@@ -192,43 +272,89 @@ class BrainTimelapse extends Plugin {
   }
   stopWork(){
     clearTimeout(this.timer);
+    this.timer=null;
     this.job?.abort();
     this.job=null;
   }
   refresh(full=false){
     this.stopWork();
     this.full ||= full;
-    if(!this.ready || this.closed)return;
-    this.timer=setTimeout(()=>this.rebuild(),full?0:280);
+    this.revision++;
+    this.visibilityChanged();
+  }
+  visibilityChanged(){
+    if(this.closed || !this.ready)return;
+    const visible=this.views().filter(v=>v.visible);
+    if(!visible.length){this.stopWork();return;}
+    if(this.job || this.timer || visible.every(v=>v.seen===this.revision))return;
+    this.timer=setTimeout(()=>{
+      this.timer=null;
+      void this.rebuild();
+    },this.full?0:280);
+  }
+  metadataReady(){
+    if(this.resolved)return true;
+    const {vault,metadataCache:cache}=this.app;
+    // A plugin enabled after indexing may never see that initial event.
+    // Require file metadata and completed resolution for every outgoing source.
+    const complete=vault.getMarkdownFiles().every(file=>{
+      const meta=cache.getFileCache(file);
+      if(!meta)return false;
+      const outgoing=meta.links?.length || meta.embeds?.length || meta.frontmatterLinks?.length;
+      if(!outgoing)return true;
+      return Object.keys(cache.resolvedLinks[file.path]||{}).length>0 ||
+        Object.keys(cache.unresolvedLinks?.[file.path]||{}).length>0;
+    });
+    if(complete)this.resolved=true;
+    return complete;
   }
   async rebuild(){
-    const views=this.views();
-    if(!views.length || this.closed)return;
+    if(this.closed || !this.ready || !this.views().some(v=>v.visible))return;
     const job=this.job=new AbortController();
     const signal=job.signal;
     try {
+      if(!this.metadataReady())return;
       const graph=await readGraph(this.app,this.settings,this.memo,()=>signal.aborted);
       if(!graph || signal.aborted)return;
-      const fingerprint=JSON.stringify([this.settings,graph.nodes,graph.edges]);
-      if(!this.full && views.every(v=>v.fingerprint===fingerprint))return;
+      const hash=graphHash(graph,this.settings);
+      const views=this.views().filter(v=>v.visible);
+      if(!views.length)return;
+      if(this.full)this.layoutVersion++;
+      const fingerprint=hash+'/'+this.layoutVersion;
+      if(views.every(v=>v.fingerprint===fingerprint)){
+        for(const view of views)view.seen=this.revision;
+        return;
+      }
       const positions=await layoutJob(graph,this.full?{}:this.positions,signal);
       if(!positions || signal.aborted)return;
       this.full=false;
-      this.positions=positions;
-      this.persist();
+      if(positions!==this.positions){
+        this.positions=positions;
+        this.persist();
+      }
       for(const n of graph.nodes)n.p=positions[n.path];
+      // The color debounce can finish while the worker is running.
+      graph.groups.forEach((g,i)=>{
+        const value=this.settings.colors[g.name];
+        g.color=validColor(value)?value:palette(i);
+      });
       for(const view of this.views()){
-        view.show(graph);
+        if(!view.visible)continue;
+        if(view.fingerprint!==fingerprint)view.show(graph);
         view.fingerprint=fingerprint;
+        view.seen=this.revision;
       }
     } catch(error) {
       if(signal.aborted)return;
       console.error('Brain timelapse',error);
       for(const view of this.views()){
+        if(!view.visible)continue;
         view.fingerprint=null;
         view.message(this.tr('Unable to build the graph. Try Recompute layout.',
           'Не вдалося побудувати граф. Спробуйте перерахувати розташування.'));
       }
+    } finally {
+      if(this.job===job)this.job=null;
     }
   }
 }

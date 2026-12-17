@@ -1,8 +1,6 @@
 // Adapted from the supplied WebGL2 scene. Every instance owns its canvas and GPU state.
 function makeScene(canvas, graph, quality, force2D=false) {
-  const {edges,groups}=graph;
-  const events=graph.nodes.map(n=>({...n}));
-  const indices=new Map(groups.map((g,i)=>[g.name,i]));
+  let edges,events,poses,colors;
   const H=1080, focal=1530, TAU=2*Math.PI;
   let W,ox,oy,pad,selection=-1,angles=null,zoom=1,view;
   const {sin,cos,sqrt,max,min,pow}=Math;
@@ -16,16 +14,30 @@ function makeScene(canvas, graph, quality, force2D=false) {
   let state=914136;
   const rand=()=>((state=Math.imul(state,1664525)+1013904223>>>0)/4294967296);
   const gauss=()=>sqrt(-2*Math.log(1-rand()))*cos(TAU*rand());
-  for (const n of events) {
-    n.pos=n.p.slice(0,3);
-    n.category=indices.get(n.group);
-    n.color=n.hex.slice(1).match(/../g).map(x=>max(.012,pow(parseInt(x,16)/255,1.8)));
-    n.phase=rand()*TAU;
-    n.start=add(mul(n.pos,.85),mul(dir(),.09));
-    n.bend=mul(dir(),.076);
-    n.radius=(n.ring ? .009 : .012)+.00155*sqrt(min(28,n.degree));
+  function setColors(groups) {
+    const linear=groups.map(g=>g.color.slice(1).match(/../g).map(x=>max(.012,pow(parseInt(x,16)/255,1.8))));
+    for(const [i,n] of events.entries()){
+      n.hex=groups[n.category].color;
+      colors.set(linear[n.category],i*4);
+    }
+    engine?.recolor?.();
   }
-  const poses=new Float32Array(512*Math.ceil(events.length/128));
+  function setGraph(next){
+    const indices=new Map(next.groups.map((g,i)=>[g.name,i]));
+    edges=next.edges;
+    state=914136;
+    events=next.nodes.map(n=>({
+      ...n,pos:n.p.slice(0,3),category:indices.get(n.group),phase:rand()*TAU,
+      start:add(mul(n.p.slice(0,3),.85),mul(dir(),.09)),bend:mul(dir(),.076),
+      radius:(n.ring ? .009 : .012)+.00155*sqrt(min(28,n.degree))
+    }));
+    poses=new Float32Array(512*Math.ceil(events.length/128));
+    colors=new Float32Array(poses.length);
+    track.clear();
+    bufferSeed=state;
+    engine?.uploadGraph?.();
+    setColors(next.groups);
+  }
   const frame={t:0,count:0,links:0};
   function update(t) {
     let count=0,links=0,recent=0;
@@ -112,7 +124,7 @@ function makeScene(canvas, graph, quality, force2D=false) {
     }
     return hit;
   }
-  function basic() {
+  function basic(canvas) {
     const c=canvas.getContext('2d',{alpha:false});
     return {mode:'Canvas 2D',resize(){},paint(){
       c.setTransform(canvas.width/W,0,0,canvas.height/H,0,0);
@@ -142,6 +154,7 @@ function makeScene(canvas, graph, quality, force2D=false) {
   }
   function makeBuffers(){
     const cells=[],tiny=[],extra=[],roots=[],synapses=[];
+    state=bufferSeed;
     // Every third mote is in the base pass. More are added at high quality.
     let serial=0;
     function mote(p,i,r,flux,type,c){
@@ -152,12 +165,12 @@ function makeScene(canvas, graph, quality, force2D=false) {
       mote(p,0,.62+rand()**5*3.2,.044+rand()**4*.33,2,loc([.19,.33,.72],[.42,.84,.96],rand()));
     }
     for(const [i,n] of events.entries()){
-      cells.push(i,n.radius,+n.approx,+n.ring,...n.color,n.phase);
+      cells.push(i,n.radius,+n.approx,+n.ring,n.phase);
       const density=min(n.ring?47:23,Math.ceil(65000/events.length));
       for(let j=0;j<density;j++){
         const s=(.017+.22*rand()**1.5)*(n.ring?.69:1.);
         let p=[gauss()*s,gauss()*s,gauss()*s];
-        const c=loc(n.color,[.54,.8,1.],rand()*.28);
+        const c=[rand()*.28,0,0];
         mote(p,i,.65+rand()**3*1.8,.045+rand()**2*.49,+n.ring,c);
       }
       // Tapered dendrites are confined to the vicinity of their own soma.
@@ -171,14 +184,14 @@ function makeScene(canvas, graph, quality, force2D=false) {
         const second=add(mul(arm,length*.58),mul(bend,-.68));
         const w=.67*(.58+rand());
         roots.push(i,i,rand()*TAU,w,...first,.36,...second,0,
-          ...n.color,0,...n.color,0,...tip,1);
+          0,...tip,1);
         if(j%2===0){
           const fork=add(mul(tip,.78),mul(side,length*.23));
           roots.push(i,i,rand()*TAU,w*.62,...first,.24,...mul(second,.9),0,
-            ...n.color,0,...n.color,0,...fork,1);
+            0,...fork,1);
         }
       }
-      n.arms=roots.length/24;n.base=tiny.length/11;n.extra=extra.length/11;
+      n.arms=roots.length/17;n.base=tiny.length/11;n.extra=extra.length/11;
     }
     for(const [a,b] of edges){
       const from=events[a],to=events[b],ring=from.ring;
@@ -199,7 +212,7 @@ function makeScene(canvas, graph, quality, force2D=false) {
       const intensity=ring?.042:max(.095,.33*sqrt(9/max(hub,9)));
       const delay=rand()*(ring?1.38:hub>25?.36:.085);
       synapses.push(a,b,rand()*TAU,ring?.44:.48+rand()*.38,...c1,intensity,...c2,delay,
-        ...from.color,+ring,...to.color,0,0,0,0,0);
+        +ring,0,0,0,0);
     }
     return [cells,tiny,extra,roots,synapses].map(a=>new Float32Array(a));
   }
@@ -232,11 +245,10 @@ function makeScene(canvas, graph, quality, force2D=false) {
     const down=pipeline(quad,shrink),final=pipeline(quad,finish);
     const empty=gl.createVertexArray();
     arrays.push(empty);
-    function buffer(data,widths,instanced=false){
+    function buffer(widths,instanced=false){
       const vao=gl.createVertexArray(),b=gl.createBuffer();
       arrays.push(vao);buffers.push(b);
       gl.bindVertexArray(vao);gl.bindBuffer(gl.ARRAY_BUFFER,b);
-      gl.bufferData(gl.ARRAY_BUFFER,data,gl.STATIC_DRAW);
       const stride=widths.reduce((a,b)=>a+b)*4;
       let offset=0;
       for(const [i,k] of widths.entries()){
@@ -247,9 +259,8 @@ function makeScene(canvas, graph, quality, force2D=false) {
       }
       return vao;
     }
-    const [cells,tiny,extra,roots,links]=makeBuffers();
-    const neurons=buffer(cells,[4,4]),m1=buffer(tiny,[4,4,3]),m2=buffer(extra,[4,4,3]);
-    const dendrites=buffer(roots,[4,4,4,4,4,4],true),curves=buffer(links,[4,4,4,4,4,4],true);
+    const neurons=buffer([4,1]),m1=buffer([4,4,3]),m2=buffer([4,4,3]);
+    const dendrites=buffer([4,4,4,1,4],true),curves=buffer([4,4,4,1,4],true);
     function texture(w,h,format=gl.RGBA8,type=gl.UNSIGNED_BYTE,pixels=null,smooth=true,repeat=false){
       const tex=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,tex);
       for(const a of [gl.TEXTURE_MIN_FILTER,gl.TEXTURE_MAG_FILTER])gl.texParameteri(gl.TEXTURE_2D,a,smooth?gl.LINEAR:gl.NEAREST);
@@ -258,10 +269,32 @@ function makeScene(canvas, graph, quality, force2D=false) {
       return tex;
     }
     const random=texture(256,256,gl.R8,gl.UNSIGNED_BYTE,Uint8Array.from({length:65536},()=>rand()*255),true,true);
-    const positionMap=texture(128,poses.length/512,gl.RGBA32F,gl.FLOAT,null,false);
-    const influence = new Uint8Array(poses.length/4);
-    const categories=texture(128,poses.length/512,gl.R8,gl.UNSIGNED_BYTE,influence,false);
-    let selectedAt=-1,edgeCount=-1;
+    const positionMap=texture(1,1,gl.RGBA32F,gl.FLOAT,null,false);
+    const pigments=texture(1,1,gl.RGBA32F,gl.FLOAT,null,false);
+    const categories=texture(1,1,gl.R8,gl.UNSIGNED_BYTE,null,false);
+    let influence,selectedAt,edgeCount;
+    function uploadGraph(){
+      // Keep programs, framebuffers and VAOs alive across vault updates.
+      makeBuffers().forEach((data,i)=>{
+        gl.bindBuffer(gl.ARRAY_BUFFER,buffers[i]);
+        gl.bufferData(gl.ARRAY_BUFFER,data,gl.STATIC_DRAW);
+      });
+      const height=poses.length/512;
+      for(const tex of [positionMap,pigments]){
+        gl.bindTexture(gl.TEXTURE_2D,tex);
+        gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA32F,128,height,0,gl.RGBA,gl.FLOAT,null);
+      }
+      influence=new Uint8Array(poses.length/4);
+      gl.bindTexture(gl.TEXTURE_2D,categories);
+      gl.texImage2D(gl.TEXTURE_2D,0,gl.R8,128,height,0,gl.RED,gl.UNSIGNED_BYTE,null);
+      selectedAt=edgeCount=-1;
+    }
+    function recolor(){
+      gl.bindTexture(gl.TEXTURE_2D,pigments);
+      gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,128,poses.length/512,gl.RGBA,gl.FLOAT,colors);
+    }
+    uploadGraph();
+    recolor();
     function showNeighbors(){
       if(selection<0||selectedAt===selection&&edgeCount===frame.links)return;
       selectedAt=selection;edgeCount=frame.links;
@@ -273,7 +306,7 @@ function makeScene(canvas, graph, quality, force2D=false) {
       gl.bindTexture(gl.TEXTURE_2D,categories);
       gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,128,poses.length/512,gl.RED,gl.UNSIGNED_BYTE,influence);
     }
-    textures.push(random,positionMap,categories);
+    textures.push(random,positionMap,categories,pigments);
     let targets=[],w,h,high;
     function release(){
       for(const t of targets){gl.deleteTexture(t.tex);gl.deleteFramebuffer(t.fb);}
@@ -321,6 +354,7 @@ function makeScene(canvas, graph, quality, force2D=false) {
       if(u.xyz)sampler('xyz',positionMap,0);
       if(u.selected)gl.uniform1f(u.selected,selection);
       if(u.categories)sampler('categories',categories,9);
+      if(u.pigments)sampler('pigments',pigments,8);
       if(u.grain)sampler('grain',random,1);
     }
     function points(vao,count){
@@ -367,10 +401,11 @@ function makeScene(canvas, graph, quality, force2D=false) {
       for(let k=0;k<4;k++)sampler('small'+k,targets[k+1].tex,k+2);
       sampler('atmo',targets[5].tex,6);triangle();
     }
-    return {resize,paint,release,mode:floatOK?'WebGL2 HDR':'WebGL2 LDR'};
+    return {resize,paint,release,uploadGraph,recolor,mode:floatOK?'WebGL2 HDR':'WebGL2 LDR'};
   }
   const gl=force2D ? null : canvas.getContext('webgl2',{alpha:false,antialias:false,depth:false,stencil:false});
-  let engine,previousSize;
+  let engine,previousSize,overlay,bufferSeed;
+  setGraph(graph);
   function resize(nextQuality) {
     const w=canvas.clientWidth||800,h=canvas.clientHeight||600;
     const size=[w,h,nextQuality,canvas.ownerDocument.defaultView.devicePixelRatio].join('/');
@@ -383,18 +418,43 @@ function makeScene(canvas, graph, quality, force2D=false) {
     const scale=min(nextQuality==='high'?2:1, (nextQuality==='high'?1920:1080)/max(w,h),
       canvas.ownerDocument.defaultView.devicePixelRatio || 1);
     canvas.width=max(16,Math.round(w*scale)); canvas.height=max(16,Math.round(h*scale));
+    if(overlay){overlay.width=canvas.width;overlay.height=canvas.height;}
     track.clear();
     engine.resize(nextQuality);
   }
   function dispose() {
     if(gl && !gl.isContextLost()){
-      engine?.release();
+      engine?.release?.();
       gl.getExtension('WEBGL_lose_context')?.loseContext();
     }
+    overlay?.remove();
     canvas.width=canvas.height=1;
   }
+  function contextLost(nextQuality){
+    if(overlay)return;
+    overlay=element(canvas.parentElement,'canvas','scene');
+    overlay.classList.add('bt-backup');
+    canvas.after(overlay);
+    engine=basic(overlay);
+    previousSize=null;
+    resize(nextQuality);
+  }
+  function contextRestored(nextQuality){
+    if(!overlay || gl.isContextLost())return;
+    const fallback=engine;
+    try {
+      engine=gpu(canvas,gl);
+      previousSize=null;
+      resize(nextQuality);
+      overlay.remove();
+      overlay=null;
+    } catch {
+      if(engine!==fallback)engine.release();
+      engine=fallback;
+    }
+  }
   try {
-    engine=gl?gpu(canvas,gl):basic();
+    engine=gl?gpu(canvas,gl):basic(canvas);
     resize(quality);
   } catch(error) {
     dispose();
@@ -406,7 +466,8 @@ function makeScene(canvas, graph, quality, force2D=false) {
     engine.paint(view);
     return frame;
   }
-  return {paint,pick,orbit,resize,dispose,mode:engine.mode,
+  return {paint,pick,orbit,resize,dispose,setColors,setGraph,contextLost,contextRestored,
+    get mode(){return engine.mode;},
     reset(){angles=null;zoom=1;},
     select(i){selection=i;},
     screenPoint(i){return project(i)?.map(x=>x*canvas.clientHeight/H);}

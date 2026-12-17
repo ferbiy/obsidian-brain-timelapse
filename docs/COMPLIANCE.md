@@ -21,7 +21,7 @@ Sources include the [manifest reference](https://docs.obsidian.md/Reference/Mani
 
 ## Plugin guidelines
 
-Source: [Plugin guidelines](https://docs.obsidian.md/plugins/releasing/guidelines). File references refer to the unbundled source in `src/`.
+See the [plugin guidelines](https://docs.obsidian.md/plugins/releasing/guidelines) and [lifecycle guide](https://docs.obsidian.md/plugins/guides/lifecycle-management). File references refer to the unbundled source in `src/`.
 
 | Requirement | Implementation |
 | --- | --- |
@@ -31,17 +31,21 @@ Source: [Plugin guidelines](https://docs.obsidian.md/plugins/releasing/guideline
 | Mobile compatibility and regex lookbehind | Desktop-only manifest, no regex lookbehind. No mobile compatibility claim. |
 | Settings headings | General controls come first without a title. Notes and Group colors use `Setting.setHeading()` without redundant words or HTML heading tags. |
 | UI capitalization | English and Ukrainian labels and commands use sentence case. CSS gives the month and legend heading visual emphasis. User folder and tag spellings are preserved. |
-| Safe DOM | DOM nodes, `textContent`, Obsidian settings and `replaceChildren()` handle titles, labels and cleanup. No HTML string injection. Dynamic colors are six-digit hex values. Worker source contains only the static solver function. Data is passed via structured cloning. |
-| Resource ownership | `registerEvent`, `registerView`, `addCommand`, `addRibbonIcon` and `register` cover plugin lifetime. Close cancels frames, unsubscribes document listeners, disconnects observers, frees GL objects and releases the context. Pending work is canceled, workers terminate and Blob URLs are revoked on success, error or cancellation. |
-| Preserve workspace leaves | No leaf detachment on unload. The host manages view restoration. |
+| Safe DOM | The view prefers Obsidian’s `createEl`, `createDiv` and `empty` helpers with standard DOM fallbacks. Note titles and user labels use `textContent`. No HTML string injection. Dynamic colors are six-digit hex values. Worker source contains only static layout functions and a message handler. Data is passed via structured cloning. |
+| Resource ownership | `registerEvent`, `registerView`, `addCommand`, `addRibbonIcon` and `register` cover plugin lifetime. Close cancels frames, removes visibility and context listeners, disconnects observers and releases GPU resources. Worker cleanup terminates the worker and revokes its Blob URL on success, failure and cancellation. The main-thread fallback yields between chunks and respects cancellation. Unload clears rebuild and color timers. |
+| Preserve workspace leaves | No leaf detachment on unload. A retained tab stops its player and observers. On re-enable the plugin initializes retained views and leaves deferred views under host control. |
 | Command callbacks and shortcuts | Both commands work without an editor and use unconditional callbacks. No hotkeys or global keyboard handlers. |
-| Workspace access | `getLeavesOfType`, `getLeaf`, `setViewState` and `revealLeaf` handle tabs without reading the active leaf. Only instantiated views pass the type check. The plugin keeps no persistent list of views. |
+| Workspace access | `getLeavesOfType`, `getLeaf`, `setViewState` and `revealLeaf` handle tabs without reading the active leaf. Only mounted timelapse views owned by this plugin instance are updated. The plugin keeps no persistent list of views. |
 | Active edits, background writes and frontmatter writes | No editing, writing, formatting, renaming or deletion of vault content. No editor or frontmatter mutation API is needed. |
-| Prefer vault APIs | `getMarkdownFiles`, metadata cache and `cachedRead` supply data. No adapter access. Only plugin preferences and coordinates are saved via `saveData`. |
+| Prefer vault APIs | `getMarkdownFiles`, metadata cache and `cachedRead` supply data. No adapter access. Only plugin preferences and the position cache are saved via `saveData`. |
 | Avoid linear lookups by path | Graph creation enumerates the vault to build a path index. Opening a note uses `getAbstractFileByPath` and checks `TFile`. |
 | Normalize paths | Exclusion strings and reconstructed cache paths use `normalizePath`. File paths from Obsidian are used directly. |
 | Editor extensions | None are registered or reconfigured. |
-| Theme-friendly styling | Scoped `bt-` classes and CSS variables in `styles.css`, host interface font and standard settings controls. Dark scene colors belong to the visualization. Dynamic CSS properties supply data-dependent colors, positions and bar sizes. |
+| Theme-friendly styling | Scoped `bt-` selectors in `styles.css` use the host interface font, text, muted, accent, on-accent, hover, background and border variables. Buttons, selectors, tooltips, counters, legend and timeline inherit those tokens, with standalone fallbacks. The 3D scene retains its dark sky and data colors. Dynamic CSS properties supply group colors, positions and bar sizes. |
+| Language and host versions | Automatic language detection prefers the optional Obsidian `getLanguage()` API. Older hosts use Obsidian’s Moment locale, the stored language preference, then English. There is no bundled copy of Moment. |
+| Startup and live updates | The first visible view checks for completed metadata or waits for `resolved`. The plugin listens for metadata `changed` instead of duplicating Markdown events with a vault modification listener. Hidden views defer work. Ordinary data changes reuse the player and WebGL context. Color changes are debounced and update a texture. |
+| Local persistence | Each position carries its group and ring flag. Moving or retagging a note invalidates stale coordinates. Rename and deletion callbacks save only when keys change. |
+| Graphics recovery | A temporary Canvas 2D layer displays the graph during context loss. The original canvas receives `webglcontextrestored` and rebuilds GPU resources. |
 | Modern JavaScript | CommonJS with `const`, `let` and async functions. The worker's message API is wrapped in a promise. |
 
 ## Developer policies and release process

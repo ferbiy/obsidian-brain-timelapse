@@ -23,14 +23,14 @@ This option needs a published GitHub release. This checkout has no public reposi
 
 ## Explore the graph
 
-The tab opens paused on the completed graph. **Play** starts from the beginning. Drag the slider to pause at a point in history. Years with little activity pass quickly. Dense months get more time. The bars above the slider show monthly activity, including the number of connections of notes born that month.
+The first layout waits for Obsidian’s metadata and link index. The tab opens paused on the completed graph. **Play** starts from the beginning. Drag the slider to pause at a point in history. Years with little activity pass quickly. Dense months get more time. The bars above the slider show monthly activity, including the number of connections of notes born that month.
 
 ![A moment during playback with 320 synthetic notes and glowing links](docs/screenshots/growth.png)
 
 - Hover a point to see the note title. Click to open it. Dragging rotates the graph without opening a note.
 - Choose **Cinematic** to hold the camera still or **Reset view** to return to the moving camera. Select a group in the legend to highlight it and its links. Select it again to clear the highlight. Group totals cover the whole vault. The top counters follow playback.
-- Use the quality menu for this tab. **Auto** starts large graphs in low quality and reduces detail if playback slows. Without WebGL2 the view uses Canvas 2D with simpler lines and points.
-- With the graph open, changes to notes and links refresh the view. New notes start near existing linked neighbours when possible. **Recompute layout** rebuilds positions from scratch, useful after big changes to folders or links.
+- Use the quality menu for this tab. **Auto** starts large graphs in low quality and reduces detail if playback slows. Without WebGL2 the view uses Canvas 2D with simpler lines and points. It switches back when the WebGL context returns.
+- Visible graphs update during playback. Hidden tabs pause and catch up when shown. New notes start near existing linked neighbours when possible. **Recompute layout** rebuilds positions from scratch, useful after big changes to folders or links.
 
 ![Free orbit with the Observatory folder highlighted on synthetic data](docs/screenshots/orbit.png)
 
@@ -51,11 +51,11 @@ Hollow points mark the two approximate sources. Exact here means the plugin foun
 
 Open **Settings → Brain timelapse** to change the language (English by default, Ukrainian or automatic from the app language), duration (60 seconds by default, 1–3,600 seconds), quality, date properties, excluded folders and group colors. Separate properties and exclusions with commas. Folder names match at any depth, ignoring case. Paths with slashes are relative to the vault root. The defaults exclude `_templates` and `templates`.
 
-Groups use top-level folders, with root files in `(root)`. Switch to the first tag reported by Obsidian to group by tag, with a separate group for untagged files. Changing the grouping resets the layout. Second-level folders create smaller clusters. A group with at least 15% of the notes and fewer than 0.3 distinct incident links per note sits on an outer spiral. An internal link counts once for this calculation.
+Groups use top-level folders, with root files in `(root)`. Switch to the first tag reported by Obsidian to group by tag, with a separate group for untagged files. Changing the grouping resets the layout. Moving a note to another group recalculates its position. Second-level folders create smaller clusters. A group with at least 15% of the notes and fewer than 0.3 distinct incident links per note sits on an outer spiral. An internal link counts once for this calculation.
 
 ## Privacy
 
-Processing stays local. The plugin makes no network requests and has no telemetry, ads, accounts, payment, remote assets, audio or self-updater. It reads Markdown files and metadata through Obsidian and never edits notes. It saves settings and positions keyed by vault-relative file paths in its own plugin data. **Paths can contain note titles.** Treat that data as private when syncing or sharing configuration. Note bodies and link lists are never saved in the cache. To clear all saved settings and positions, disable the plugin and remove only its `data.json`.
+Processing stays local. The plugin makes no network requests and has no telemetry, ads, accounts, payment, remote assets, audio or self-updater. It reads Markdown files and metadata through Obsidian and never edits notes. It saves settings and positions keyed by vault-relative file paths in its own plugin data. Each position includes the group name (folder or tag) and spiral membership. **Paths can contain note titles.** Treat that data as private when syncing or sharing configuration. Note bodies and link lists are never saved in the cache. To clear all saved settings and positions, disable the plugin and remove only its `data.json`.
 
 ## Development
 

@@ -5,7 +5,11 @@ uniform float time,late,activeWave,beat,focus,scale,store,highMode;
 uniform vec2 res, origin, screen;
 uniform mat3 rotateView;
 uniform vec3 eye;
-uniform sampler2D xyz,grain,categories;
+uniform sampler2D xyz,grain,categories,pigments;
+vec3 noteColor(float id){
+ int i=int(id);
+ return texelFetch(pigments,ivec2(i%128,i/128),0).rgb;
+}
 uniform float selected;
 float matchTopic(float id){
   if(selected<0.)return 1.;
@@ -68,7 +72,7 @@ void main(){
 }`;
 const cellVS=`
 layout(location=0) in vec4 info; // index, radius, estimate, ring
-layout(location=1) in vec4 pigment; // linear color, phase
+layout(location=1) in float phase;
 out vec3 dye;
 out vec4 style;
 out vec4 optics;
@@ -80,15 +84,15 @@ void main(){
  float surge=activeWave*pow(.5+.5*cos(length(pos.xyz)*8.5-time*4.8),6.);
  float r=info.y*1530./z;
  r*=mix(mix(1.,.70,late),mix(.84,.59,late),info.w);
- r*=1.+.06*sin(time*1.7+pigment.w)+.32*surge+.1*beat+.84*flare;
+ r*=1.+.06*sin(time*1.7+phase)+.32*surge+.1*beat+.84*flare;
  float coc=blur(z);
  r=clamp(r,info.z>.5?3.3:1.75,48.);
  float size=(r*3.1+coc*1.32)*2.;
  gl_PointSize=clamp(size*scale,3.,min(330.,res.y*.43));
  gl_Position=clip(project(v),v.z);
  float light=mix(1.,mix(.94,.43,late),info.w)*(.79+.24*sat(focus/z))*(1.+.4*surge);
- dye=pigment.rgb*light;
- style=vec4(info.z,pigment.w,flare,matchTopic(info.x));
+ dye=noteColor(info.x)*light;
+ style=vec4(info.z,phase,flare,matchTopic(info.x));
  optics=vec4(r,coc,gl_PointSize/scale,surge);
 }`;
 const cellFS=`
@@ -143,9 +147,8 @@ const fiberVS=`
 layout(location=0) in vec4 ids; // start, end, phase, width
 layout(location=1) in vec4 ctrl; // curve 1, intensity
 layout(location=2) in vec4 tip;  // curve 2, delay
-layout(location=3) in vec4 colorA;
-layout(location=4) in vec4 colorB;
-layout(location=5) in vec4 ext;
+layout(location=3) in float ring;
+layout(location=4) in vec4 ext;
 uniform float steps;
 out vec3 tint;
 out vec4 pulse;
@@ -186,10 +189,10 @@ void main(){
  float stretch=1.+(dendrite?0.:1.8*flash*exp(-sq((u-head)*7.)));
  float fringe=max(.85/scale,w*stretch+.65/scale+min(3.,.52*coc));
  gl_Position=clip(project(v)+perp*side*fringe,v.z);
- tint=mix(colorA.rgb,colorB.rgb,smoothstep(.13,.87,u));
+ tint=mix(noteColor(ids.x),noteColor(ids.y),smoothstep(.13,.87,u));
  float alpha=ctrl.w*max(matchTopic(ids.x),matchTopic(ids.y));
  if(dendrite)alpha*=pow(h,.68)*(1.-.33*late);
- if(colorA.w>.5)alpha*=mix(1.,.51,late);
+ if(ring>.5)alpha*=mix(1.,.51,late);
  pulse=vec4(u,head,wave,relay);
  shape=vec4(side*fringe,w,fringe,alpha);
 }`;
@@ -229,7 +232,8 @@ void main(){
  gl_Position=clip(project(v),v.z);
  gl_PointSize=dia*scale;
  float energy=bits.z*life*mix(matchTopic(off.w),1.,wide)*mix(1.,.32,late*trail)*(.74+.26*sin(seed+time*.93));
- speck=vec4(dye*energy*pow(r/dia,1.41),min(.9,coc/dia));
+ vec3 tint=wide>.5?dye:mix(noteColor(off.w),vec3(.54,.8,1.),dye.x);
+ speck=vec4(tint*energy*pow(r/dia,1.41),min(.9,coc/dia));
 }`;
 const motesFS=`
 in vec4 speck;
@@ -291,8 +295,6 @@ const impulseVS=`
 layout(location=0) in vec4 ids;
 layout(location=1) in vec4 ctrl;
 layout(location=2) in vec4 tip;
-layout(location=3) in vec4 colorA;
-layout(location=4) in vec4 colorB;
 out vec4 spark;
 void main(){
  vec4 a=source(ids.x),b=source(ids.y);
@@ -312,7 +314,7 @@ void main(){
  gl_Position=clip(project(v),v.z);
  float intensity=min(1.,ctrl.w*4.)*power*max(matchTopic(ids.x),matchTopic(ids.y));
  gl_PointSize=clamp((16.+47.*intensity)*scale,3.,72.);
- spark=vec4(mix(colorA.rgb,colorB.rgb,u),intensity);
+ spark=vec4(mix(noteColor(ids.x),noteColor(ids.y),u),intensity);
 }`;
 const glintFS=`
 in vec4 spark;
@@ -325,12 +327,12 @@ void main(){
 }`;
 const ignitionVS=`
 layout(location=0) in vec4 info;
-layout(location=1) in vec4 pigment;
+layout(location=1) in float phase;
 out vec4 spark;
 void main(){
  vec4 n=source(info.x);
  float pulse=exp(-n.w*4.6)*(1.-.56*info.w);
- float shimmer=smoothstep(.94,1.,sin(time*.88+pigment.w))*smoothstep(.015,.021,info.y);
+ float shimmer=smoothstep(.94,1.,sin(time*.88+phase))*smoothstep(.015,.021,info.y);
  float strength=(pulse+.18*shimmer)*matchTopic(info.x);
  if(strength<.019){
    gl_Position=vec4(0.,0.,2.,1.);gl_PointSize=1.;spark=vec4(0.);return;
@@ -338,5 +340,5 @@ void main(){
  vec3 v=view(n.xyz);
  gl_Position=clip(project(v),v.z);
  gl_PointSize=scale*clamp(54.+117.*strength,22.,180.);
- spark=vec4(pigment.rgb,strength);
+ spark=vec4(noteColor(info.x),strength);
 }`;

@@ -154,9 +154,33 @@ function timing(nodes, edges) {
   return months;
 }
 
+// Hash only the inputs that affect the view. Colors are uploaded independently.
+function graphHash({nodes,edges},settings){
+  let hash=2166136261;
+  function add(value){hash=Math.imul(hash^value,16777619);}
+  function string(value){
+    add(value.length);
+    for(let i=0;i<value.length;i++)add(value.charCodeAt(i));
+  }
+  string(settings.language);string(settings.groupBy);string(settings.quality);
+  add(settings.duration);add(nodes.length);add(edges.length);
+  for(const n of nodes){
+    string(n.path);string(n.date);string(n.group);string(n.sub);add(+n.approx);
+  }
+  for(const [a,b] of edges){add(a);add(b);}
+  return hash>>>0;
+}
+
 // src/layout.js
-// Self-contained: the same pure solver runs in a Blob worker and the Node tests.
-function solveLayout({nodes, edges, positions}) {
+// Positions are [x, y, z, ring, group]. Older records lack group identity.
+function validPosition(p,n) {
+  return Array.isArray(p) && p.length===5 && p[3]===+n.ring && p[4]===n.group
+    && p.slice(0,3).every(x=>Number.isFinite(x) && Math.abs(x)<10);
+}
+
+// Both execution paths drive this deterministic generator. Yield inside the hot
+// loops so even one iteration of a large graph can span several UI turns.
+function* layoutSteps({nodes, edges, positions}) {
   const tau = 2*Math.PI;
   let seed = 93751;
   function rand() { seed = (Math.imul(seed,1664525)+1013904223)>>>0; return seed/4294967296; }
@@ -170,10 +194,12 @@ function solveLayout({nodes, edges, positions}) {
   const subgroups = new Map();
   const rings = nodes.filter(n=>n.ring).length;
   let rank = 0;
-  const points = nodes.map((n,i) => {
+  const points = [];
+  let work = 0;
+  for (const [i,n] of nodes.entries()) {
+    if (++work%256===0) yield;
     const saved = positions[n.path];
-    const fixed = Array.isArray(saved) && saved.length===4 && saved[3]===+n.ring
-      && saved.every(x=>Number.isFinite(x) && Math.abs(x)<10);
+    const fixed = validPosition(saved,n);
     let target;
     if (n.ring) {
       // Interleave three tilted streams in date order. No folder has a reserved lane.
@@ -187,13 +213,24 @@ function solveLayout({nodes, edges, positions}) {
       target = subgroups.get(key);
     }
     const x = fixed ? saved.slice(0,3) : n.ring ? target : scatter(target,.21);
-    return {i,x,target,fixed,ring:n.ring,v:[0,0,0],neighbors:[]};
-  });
+    points.push({i,x,target,fixed,ring:n.ring,v:[0,0,0],neighbors:[]});
+  }
   const core = points.filter(p=>!p.ring);
   const moving = core.filter(p=>!p.fixed);
   const incremental = points.some(p=>p.fixed);
+  // A move should follow its destination cluster, even if most links still point back.
+  const centroids = new Map();
+  for (const p of core) {
+    if (!p.fixed) continue;
+    const group = nodes[p.i].group;
+    if (!centroids.has(group)) centroids.set(group,[0,0,0,0]);
+    const sum=centroids.get(group);
+    for(let k=0;k<3;k++)sum[k]+=p.x[k];
+    sum[3]++;
+  }
   const springs = [];
   for (const [i,j] of edges) {
+    if (++work%1024===0) yield;
     const a=points[i], b=points[j];
     if (a.fixed && b.fixed) continue;
     if (a.fixed) b.neighbors.push(a);
@@ -204,6 +241,13 @@ function solveLayout({nodes, edges, positions}) {
     springs.push({a,b,same,w});
   }
   for (const p of moving) {
+    const n=nodes[p.i], previous=positions[n.path];
+    if (previous?.[4]!==undefined && previous[4]!==n.group) {
+      const sum=centroids.get(n.group);
+      if (sum) p.target=sum.slice(0,3).map(v=>v/sum[3]);
+      p.x=scatter(p.target,.085);
+      continue;
+    }
     if (!p.neighbors.length) continue;
     const center = [0,0,0];
     for (const other of p.neighbors) for(let k=0;k<3;k++) center[k]+=other.x[k]/p.neighbors.length;
@@ -217,82 +261,135 @@ function solveLayout({nodes, edges, positions}) {
   const width = .18*Math.min(1,Math.sqrt(1800/Math.max(1,core.length)));
   const key = (x,y,z) => (x*1024+y)*1024+z;
   const strength = .0000084*Math.min(1,1800/Math.max(1,core.length));
-  for (let step=0;step<steps;step++) {
-    cells.clear();
-    for (const p of core) {
-      const id = key(Math.floor(p.x[0]/width),Math.floor(p.x[1]/width),Math.floor(p.x[2]/width));
-      if (!cells.has(id)) cells.set(id,[]);
-      cells.get(id).push(p);
-    }
-    for (const a of moving) {
-      const {x,v} = a;
-      for(let k=0;k<3;k++) v[k]=.65*v[k]+.029*(a.target[k]-x[k]);
-      const cx=Math.floor(x[0]/width),cy=Math.floor(x[1]/width),cz=Math.floor(x[2]/width);
-      for(let i=cx-1;i<=cx+1;i++) for(let j=cy-1;j<=cy+1;j++) for(let k=cz-1;k<=cz+1;k++) {
-        const cell = cells.get(key(i,j,k));
-        if (!cell) continue;
-        for (const b of cell) {
-          if (a===b) continue;
-          const dx=x[0]-b.x[0],dy=x[1]-b.x[1],dz=x[2]-b.x[2];
-          const r2=dx*dx+dy*dy+dz*dz+.00043;
-          if (r2>width*width) continue;
-          const force=strength/(r2*Math.sqrt(r2)*(1+9*r2));
-          v[0]+=dx*force; v[1]+=dy*force; v[2]+=dz*force;
-        }
+  function repel(a){
+    const {x,v} = a;
+    for(let k=0;k<3;k++) v[k]=.65*v[k]+.029*(a.target[k]-x[k]);
+    const cx=Math.floor(x[0]/width),cy=Math.floor(x[1]/width),cz=Math.floor(x[2]/width);
+    for(let i=cx-1;i<=cx+1;i++) for(let j=cy-1;j<=cy+1;j++) for(let k=cz-1;k<=cz+1;k++) {
+      const cell = cells.get(key(i,j,k));
+      if (!cell) continue;
+      for (const b of cell) {
+        if (a===b) continue;
+        const dx=x[0]-b.x[0],dy=x[1]-b.x[1],dz=x[2]-b.x[2];
+        const r2=dx*dx+dy*dy+dz*dz+.00043;
+        if (r2>width*width) continue;
+        const force=strength/(r2*Math.sqrt(r2)*(1+9*r2));
+        v[0]+=dx*force; v[1]+=dy*force; v[2]+=dz*force;
       }
     }
-    for (const {a,b,same,w} of springs) {
-      const d=Math.hypot(a.x[0]-b.x[0],a.x[1]-b.x[1],a.x[2]-b.x[2]) || .001;
-      const pull=w*(same ? .022 : .007)*(1-(same ? .135 : .35)/d);
-      for(let k=0;k<3;k++) {
-        const f=(b.x[k]-a.x[k])*pull;
-        if(!a.fixed) a.v[k]+=f;
-        if(!b.fixed) b.v[k]-=f;
-      }
-    }
-    const cool=Math.min(1,(steps-step)/28);
-    for(const p of moving) for(let k=0;k<3;k++) p.x[k]+=cool*Math.max(-.035,Math.min(.035,p.v[k]));
   }
-  return Object.fromEntries(points.map(p=>[nodes[p.i].path,[...p.x.map(v=>+v.toFixed(6)),+p.ring]]));
+  function indexPoint(p){
+    const id=key(Math.floor(p.x[0]/width),Math.floor(p.x[1]/width),Math.floor(p.x[2]/width));
+    if(!cells.has(id))cells.set(id,[]);
+    cells.get(id).push(p);
+  }
+  function attract({a,b,same,w}){
+    const d=Math.hypot(a.x[0]-b.x[0],a.x[1]-b.x[1],a.x[2]-b.x[2]) || .001;
+    const pull=w*(same ? .022 : .007)*(1-(same ? .135 : .35)/d);
+    for(let k=0;k<3;k++){
+      const f=(b.x[k]-a.x[k])*pull;
+      if(!a.fixed)a.v[k]+=f;
+      if(!b.fixed)b.v[k]-=f;
+    }
+  }
+  function batch(items,start,size,visit){
+    const end=Math.min(items.length,start+size);
+    for(let i=start;i<end;i++)visit(items[i]);
+  }
+  for(let step=0;step<steps;step++){
+    cells.clear();
+    for(let i=0;i<core.length;i+=1024){batch(core,i,1024,indexPoint);yield;}
+    for(let i=0;i<moving.length;i+=64){batch(moving,i,64,repel);yield;}
+    for(let i=0;i<springs.length;i+=512){batch(springs,i,512,attract);yield;}
+    const cool=Math.min(1,(steps-step)/28);
+    for(const p of moving)for(let k=0;k<3;k++)p.x[k]+=cool*Math.max(-.035,Math.min(.035,p.v[k]));
+  }
+  const result={};
+  for (const p of points) {
+    if (++work%512===0) yield;
+    const n=nodes[p.i];
+    result[n.path]=[...p.x.map(v=>+v.toFixed(6)),+p.ring,n.group];
+  }
+  return result;
 }
 
-function layoutJob(graph, positions, signal) {
-  const {nodes,edges}=graph;
-  if (!nodes.length) return {};
-  // A warm open or a change to the player settings needs no worker or structured clone.
-  if (Object.keys(positions).length===nodes.length && nodes.every(n=>{
-    const p=positions[n.path];
-    return Array.isArray(p) && p.length===4 && p[3]===+n.ring
-      && p.every(x=>Number.isFinite(x) && Math.abs(x)<10);
-  })) return positions;
-  const input = nodes.map(({path,group,sub,degree,ring})=>({path,group,sub,degree,ring}));
-  const code = 'self.onmessage = e => self.postMessage((' + solveLayout.toString() + ')(e.data))';
-  const url = URL.createObjectURL(new Blob([code], {type:'text/javascript'}));
-  return new Promise((resolve,reject) => {
-    let worker;
-    function finish(value, error) {
+function solveLayout(input) {
+  const steps=layoutSteps(input);
+  let step;
+  do { step=steps.next(); } while(!step.done);
+  return step.value;
+}
+
+function solveInChunks(input,signal) {
+  const steps=layoutSteps(input);
+  return new Promise((resolve,reject)=>{
+    let timer;
+    function finish(value,error) {
+      clearTimeout(timer);
       signal.removeEventListener('abort',cancel);
-      worker?.terminate();
-      URL.revokeObjectURL(url);
-      if (error) reject(error);
+      if(error)reject(error);
       else resolve(value);
     }
-    function cancel() { finish(null); }
-    try {
-      worker = new Worker(url);
-      signal.addEventListener('abort',cancel);
-      worker.onmessage = e=>finish(e.data);
-      worker.onerror = e=>finish(null, new Error(e.message || 'Layout worker failed'));
-      worker.postMessage({nodes:input,edges,positions});
-    } catch (error) { finish(null,error); }
+    function cancel(){finish(null);}
+    function run(){
+      const until=performance.now()+7;
+      try {
+        do {
+          const step=steps.next();
+          if(step.done)return finish(step.value);
+        } while(performance.now()<until);
+        timer=setTimeout(run,0);
+      } catch(error){finish(null,error);}
+    }
+    if(signal.aborted)return cancel();
+    signal.addEventListener('abort',cancel);
+    timer=setTimeout(run,0);
   });
 }
-function changePaths(positions, oldPath, newPath) {
-  for (const path of Object.keys(positions)) {
-    if (path!==oldPath && !path.startsWith(oldPath+'/')) continue;
-    if (newPath) positions[normalizePath(newPath+path.slice(oldPath.length))] = positions[path];
-    delete positions[path];
+
+async function layoutJob(graph, positions, signal) {
+  const {nodes,edges}=graph;
+  if(signal.aborted)return null;
+  if(Object.keys(positions).length===nodes.length && nodes.every(n=>validPosition(positions[n.path],n)))return positions;
+  if(!nodes.length)return {};
+  const input={nodes:nodes.map(({path,group,sub,degree,ring})=>({path,group,sub,degree,ring})),edges,positions};
+  let url,worker,cancel;
+  try {
+    const code=[validPosition,layoutSteps,solveLayout].join('\n')+
+      '\nself.onmessage = e => self.postMessage(solveLayout(e.data))';
+    url=URL.createObjectURL(new Blob([code],{type:'text/javascript'}));
+    worker=new Worker(url);
+    return await new Promise((resolve,reject)=>{
+      cancel=()=>resolve(null);
+      signal.addEventListener('abort',cancel);
+      worker.onmessage=e=>resolve(e.data);
+      worker.onerror=worker.onmessageerror=e=>{
+        e.preventDefault?.();
+        reject(new Error('Worker unavailable'));
+      };
+      worker.postMessage(input);
+    });
+  } catch {
+    // Includes Blob policy restrictions, worker startup, cloning and execution errors.
+    return solveInChunks(input,signal);
+  } finally {
+    if(cancel)signal.removeEventListener('abort',cancel);
+    worker?.terminate();
+    if(url)URL.revokeObjectURL(url);
   }
+}
+function changePaths(positions,oldPath,newPath) {
+  if(oldPath===newPath)return false;
+  let changed=false;
+  for(const path of Object.keys(positions)) {
+    if(path!==oldPath && !path.startsWith(oldPath+'/'))continue;
+    const destination=newPath && normalizePath(newPath+path.slice(oldPath.length));
+    if(destination===path)continue;
+    if(destination)positions[destination]=positions[path];
+    delete positions[path];
+    changed=true;
+  }
+  return changed;
 }
 
 // src/shaders.js
@@ -303,7 +400,11 @@ uniform float time,late,activeWave,beat,focus,scale,store,highMode;
 uniform vec2 res, origin, screen;
 uniform mat3 rotateView;
 uniform vec3 eye;
-uniform sampler2D xyz,grain,categories;
+uniform sampler2D xyz,grain,categories,pigments;
+vec3 noteColor(float id){
+ int i=int(id);
+ return texelFetch(pigments,ivec2(i%128,i/128),0).rgb;
+}
 uniform float selected;
 float matchTopic(float id){
   if(selected<0.)return 1.;
@@ -366,7 +467,7 @@ void main(){
 }`;
 const cellVS=`
 layout(location=0) in vec4 info; // index, radius, estimate, ring
-layout(location=1) in vec4 pigment; // linear color, phase
+layout(location=1) in float phase;
 out vec3 dye;
 out vec4 style;
 out vec4 optics;
@@ -378,15 +479,15 @@ void main(){
  float surge=activeWave*pow(.5+.5*cos(length(pos.xyz)*8.5-time*4.8),6.);
  float r=info.y*1530./z;
  r*=mix(mix(1.,.70,late),mix(.84,.59,late),info.w);
- r*=1.+.06*sin(time*1.7+pigment.w)+.32*surge+.1*beat+.84*flare;
+ r*=1.+.06*sin(time*1.7+phase)+.32*surge+.1*beat+.84*flare;
  float coc=blur(z);
  r=clamp(r,info.z>.5?3.3:1.75,48.);
  float size=(r*3.1+coc*1.32)*2.;
  gl_PointSize=clamp(size*scale,3.,min(330.,res.y*.43));
  gl_Position=clip(project(v),v.z);
  float light=mix(1.,mix(.94,.43,late),info.w)*(.79+.24*sat(focus/z))*(1.+.4*surge);
- dye=pigment.rgb*light;
- style=vec4(info.z,pigment.w,flare,matchTopic(info.x));
+ dye=noteColor(info.x)*light;
+ style=vec4(info.z,phase,flare,matchTopic(info.x));
  optics=vec4(r,coc,gl_PointSize/scale,surge);
 }`;
 const cellFS=`
@@ -441,9 +542,8 @@ const fiberVS=`
 layout(location=0) in vec4 ids; // start, end, phase, width
 layout(location=1) in vec4 ctrl; // curve 1, intensity
 layout(location=2) in vec4 tip;  // curve 2, delay
-layout(location=3) in vec4 colorA;
-layout(location=4) in vec4 colorB;
-layout(location=5) in vec4 ext;
+layout(location=3) in float ring;
+layout(location=4) in vec4 ext;
 uniform float steps;
 out vec3 tint;
 out vec4 pulse;
@@ -484,10 +584,10 @@ void main(){
  float stretch=1.+(dendrite?0.:1.8*flash*exp(-sq((u-head)*7.)));
  float fringe=max(.85/scale,w*stretch+.65/scale+min(3.,.52*coc));
  gl_Position=clip(project(v)+perp*side*fringe,v.z);
- tint=mix(colorA.rgb,colorB.rgb,smoothstep(.13,.87,u));
+ tint=mix(noteColor(ids.x),noteColor(ids.y),smoothstep(.13,.87,u));
  float alpha=ctrl.w*max(matchTopic(ids.x),matchTopic(ids.y));
  if(dendrite)alpha*=pow(h,.68)*(1.-.33*late);
- if(colorA.w>.5)alpha*=mix(1.,.51,late);
+ if(ring>.5)alpha*=mix(1.,.51,late);
  pulse=vec4(u,head,wave,relay);
  shape=vec4(side*fringe,w,fringe,alpha);
 }`;
@@ -527,7 +627,8 @@ void main(){
  gl_Position=clip(project(v),v.z);
  gl_PointSize=dia*scale;
  float energy=bits.z*life*mix(matchTopic(off.w),1.,wide)*mix(1.,.32,late*trail)*(.74+.26*sin(seed+time*.93));
- speck=vec4(dye*energy*pow(r/dia,1.41),min(.9,coc/dia));
+ vec3 tint=wide>.5?dye:mix(noteColor(off.w),vec3(.54,.8,1.),dye.x);
+ speck=vec4(tint*energy*pow(r/dia,1.41),min(.9,coc/dia));
 }`;
 const motesFS=`
 in vec4 speck;
@@ -589,8 +690,6 @@ const impulseVS=`
 layout(location=0) in vec4 ids;
 layout(location=1) in vec4 ctrl;
 layout(location=2) in vec4 tip;
-layout(location=3) in vec4 colorA;
-layout(location=4) in vec4 colorB;
 out vec4 spark;
 void main(){
  vec4 a=source(ids.x),b=source(ids.y);
@@ -610,7 +709,7 @@ void main(){
  gl_Position=clip(project(v),v.z);
  float intensity=min(1.,ctrl.w*4.)*power*max(matchTopic(ids.x),matchTopic(ids.y));
  gl_PointSize=clamp((16.+47.*intensity)*scale,3.,72.);
- spark=vec4(mix(colorA.rgb,colorB.rgb,u),intensity);
+ spark=vec4(mix(noteColor(ids.x),noteColor(ids.y),u),intensity);
 }`;
 const glintFS=`
 in vec4 spark;
@@ -623,12 +722,12 @@ void main(){
 }`;
 const ignitionVS=`
 layout(location=0) in vec4 info;
-layout(location=1) in vec4 pigment;
+layout(location=1) in float phase;
 out vec4 spark;
 void main(){
  vec4 n=source(info.x);
  float pulse=exp(-n.w*4.6)*(1.-.56*info.w);
- float shimmer=smoothstep(.94,1.,sin(time*.88+pigment.w))*smoothstep(.015,.021,info.y);
+ float shimmer=smoothstep(.94,1.,sin(time*.88+phase))*smoothstep(.015,.021,info.y);
  float strength=(pulse+.18*shimmer)*matchTopic(info.x);
  if(strength<.019){
    gl_Position=vec4(0.,0.,2.,1.);gl_PointSize=1.;spark=vec4(0.);return;
@@ -636,15 +735,13 @@ void main(){
  vec3 v=view(n.xyz);
  gl_Position=clip(project(v),v.z);
  gl_PointSize=scale*clamp(54.+117.*strength,22.,180.);
- spark=vec4(pigment.rgb,strength);
+ spark=vec4(noteColor(info.x),strength);
 }`;
 
 // src/renderer.js
 // Adapted from the supplied WebGL2 scene. Every instance owns its canvas and GPU state.
 function makeScene(canvas, graph, quality, force2D=false) {
-  const {edges,groups}=graph;
-  const events=graph.nodes.map(n=>({...n}));
-  const indices=new Map(groups.map((g,i)=>[g.name,i]));
+  let edges,events,poses,colors;
   const H=1080, focal=1530, TAU=2*Math.PI;
   let W,ox,oy,pad,selection=-1,angles=null,zoom=1,view;
   const {sin,cos,sqrt,max,min,pow}=Math;
@@ -658,16 +755,30 @@ function makeScene(canvas, graph, quality, force2D=false) {
   let state=914136;
   const rand=()=>((state=Math.imul(state,1664525)+1013904223>>>0)/4294967296);
   const gauss=()=>sqrt(-2*Math.log(1-rand()))*cos(TAU*rand());
-  for (const n of events) {
-    n.pos=n.p.slice(0,3);
-    n.category=indices.get(n.group);
-    n.color=n.hex.slice(1).match(/../g).map(x=>max(.012,pow(parseInt(x,16)/255,1.8)));
-    n.phase=rand()*TAU;
-    n.start=add(mul(n.pos,.85),mul(dir(),.09));
-    n.bend=mul(dir(),.076);
-    n.radius=(n.ring ? .009 : .012)+.00155*sqrt(min(28,n.degree));
+  function setColors(groups) {
+    const linear=groups.map(g=>g.color.slice(1).match(/../g).map(x=>max(.012,pow(parseInt(x,16)/255,1.8))));
+    for(const [i,n] of events.entries()){
+      n.hex=groups[n.category].color;
+      colors.set(linear[n.category],i*4);
+    }
+    engine?.recolor?.();
   }
-  const poses=new Float32Array(512*Math.ceil(events.length/128));
+  function setGraph(next){
+    const indices=new Map(next.groups.map((g,i)=>[g.name,i]));
+    edges=next.edges;
+    state=914136;
+    events=next.nodes.map(n=>({
+      ...n,pos:n.p.slice(0,3),category:indices.get(n.group),phase:rand()*TAU,
+      start:add(mul(n.p.slice(0,3),.85),mul(dir(),.09)),bend:mul(dir(),.076),
+      radius:(n.ring ? .009 : .012)+.00155*sqrt(min(28,n.degree))
+    }));
+    poses=new Float32Array(512*Math.ceil(events.length/128));
+    colors=new Float32Array(poses.length);
+    track.clear();
+    bufferSeed=state;
+    engine?.uploadGraph?.();
+    setColors(next.groups);
+  }
   const frame={t:0,count:0,links:0};
   function update(t) {
     let count=0,links=0,recent=0;
@@ -754,7 +865,7 @@ function makeScene(canvas, graph, quality, force2D=false) {
     }
     return hit;
   }
-  function basic() {
+  function basic(canvas) {
     const c=canvas.getContext('2d',{alpha:false});
     return {mode:'Canvas 2D',resize(){},paint(){
       c.setTransform(canvas.width/W,0,0,canvas.height/H,0,0);
@@ -784,6 +895,7 @@ function makeScene(canvas, graph, quality, force2D=false) {
   }
   function makeBuffers(){
     const cells=[],tiny=[],extra=[],roots=[],synapses=[];
+    state=bufferSeed;
     // Every third mote is in the base pass. More are added at high quality.
     let serial=0;
     function mote(p,i,r,flux,type,c){
@@ -794,12 +906,12 @@ function makeScene(canvas, graph, quality, force2D=false) {
       mote(p,0,.62+rand()**5*3.2,.044+rand()**4*.33,2,loc([.19,.33,.72],[.42,.84,.96],rand()));
     }
     for(const [i,n] of events.entries()){
-      cells.push(i,n.radius,+n.approx,+n.ring,...n.color,n.phase);
+      cells.push(i,n.radius,+n.approx,+n.ring,n.phase);
       const density=min(n.ring?47:23,Math.ceil(65000/events.length));
       for(let j=0;j<density;j++){
         const s=(.017+.22*rand()**1.5)*(n.ring?.69:1.);
         let p=[gauss()*s,gauss()*s,gauss()*s];
-        const c=loc(n.color,[.54,.8,1.],rand()*.28);
+        const c=[rand()*.28,0,0];
         mote(p,i,.65+rand()**3*1.8,.045+rand()**2*.49,+n.ring,c);
       }
       // Tapered dendrites are confined to the vicinity of their own soma.
@@ -813,14 +925,14 @@ function makeScene(canvas, graph, quality, force2D=false) {
         const second=add(mul(arm,length*.58),mul(bend,-.68));
         const w=.67*(.58+rand());
         roots.push(i,i,rand()*TAU,w,...first,.36,...second,0,
-          ...n.color,0,...n.color,0,...tip,1);
+          0,...tip,1);
         if(j%2===0){
           const fork=add(mul(tip,.78),mul(side,length*.23));
           roots.push(i,i,rand()*TAU,w*.62,...first,.24,...mul(second,.9),0,
-            ...n.color,0,...n.color,0,...fork,1);
+            0,...fork,1);
         }
       }
-      n.arms=roots.length/24;n.base=tiny.length/11;n.extra=extra.length/11;
+      n.arms=roots.length/17;n.base=tiny.length/11;n.extra=extra.length/11;
     }
     for(const [a,b] of edges){
       const from=events[a],to=events[b],ring=from.ring;
@@ -841,7 +953,7 @@ function makeScene(canvas, graph, quality, force2D=false) {
       const intensity=ring?.042:max(.095,.33*sqrt(9/max(hub,9)));
       const delay=rand()*(ring?1.38:hub>25?.36:.085);
       synapses.push(a,b,rand()*TAU,ring?.44:.48+rand()*.38,...c1,intensity,...c2,delay,
-        ...from.color,+ring,...to.color,0,0,0,0,0);
+        +ring,0,0,0,0);
     }
     return [cells,tiny,extra,roots,synapses].map(a=>new Float32Array(a));
   }
@@ -874,11 +986,10 @@ function makeScene(canvas, graph, quality, force2D=false) {
     const down=pipeline(quad,shrink),final=pipeline(quad,finish);
     const empty=gl.createVertexArray();
     arrays.push(empty);
-    function buffer(data,widths,instanced=false){
+    function buffer(widths,instanced=false){
       const vao=gl.createVertexArray(),b=gl.createBuffer();
       arrays.push(vao);buffers.push(b);
       gl.bindVertexArray(vao);gl.bindBuffer(gl.ARRAY_BUFFER,b);
-      gl.bufferData(gl.ARRAY_BUFFER,data,gl.STATIC_DRAW);
       const stride=widths.reduce((a,b)=>a+b)*4;
       let offset=0;
       for(const [i,k] of widths.entries()){
@@ -889,9 +1000,8 @@ function makeScene(canvas, graph, quality, force2D=false) {
       }
       return vao;
     }
-    const [cells,tiny,extra,roots,links]=makeBuffers();
-    const neurons=buffer(cells,[4,4]),m1=buffer(tiny,[4,4,3]),m2=buffer(extra,[4,4,3]);
-    const dendrites=buffer(roots,[4,4,4,4,4,4],true),curves=buffer(links,[4,4,4,4,4,4],true);
+    const neurons=buffer([4,1]),m1=buffer([4,4,3]),m2=buffer([4,4,3]);
+    const dendrites=buffer([4,4,4,1,4],true),curves=buffer([4,4,4,1,4],true);
     function texture(w,h,format=gl.RGBA8,type=gl.UNSIGNED_BYTE,pixels=null,smooth=true,repeat=false){
       const tex=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,tex);
       for(const a of [gl.TEXTURE_MIN_FILTER,gl.TEXTURE_MAG_FILTER])gl.texParameteri(gl.TEXTURE_2D,a,smooth?gl.LINEAR:gl.NEAREST);
@@ -900,10 +1010,32 @@ function makeScene(canvas, graph, quality, force2D=false) {
       return tex;
     }
     const random=texture(256,256,gl.R8,gl.UNSIGNED_BYTE,Uint8Array.from({length:65536},()=>rand()*255),true,true);
-    const positionMap=texture(128,poses.length/512,gl.RGBA32F,gl.FLOAT,null,false);
-    const influence = new Uint8Array(poses.length/4);
-    const categories=texture(128,poses.length/512,gl.R8,gl.UNSIGNED_BYTE,influence,false);
-    let selectedAt=-1,edgeCount=-1;
+    const positionMap=texture(1,1,gl.RGBA32F,gl.FLOAT,null,false);
+    const pigments=texture(1,1,gl.RGBA32F,gl.FLOAT,null,false);
+    const categories=texture(1,1,gl.R8,gl.UNSIGNED_BYTE,null,false);
+    let influence,selectedAt,edgeCount;
+    function uploadGraph(){
+      // Keep programs, framebuffers and VAOs alive across vault updates.
+      makeBuffers().forEach((data,i)=>{
+        gl.bindBuffer(gl.ARRAY_BUFFER,buffers[i]);
+        gl.bufferData(gl.ARRAY_BUFFER,data,gl.STATIC_DRAW);
+      });
+      const height=poses.length/512;
+      for(const tex of [positionMap,pigments]){
+        gl.bindTexture(gl.TEXTURE_2D,tex);
+        gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA32F,128,height,0,gl.RGBA,gl.FLOAT,null);
+      }
+      influence=new Uint8Array(poses.length/4);
+      gl.bindTexture(gl.TEXTURE_2D,categories);
+      gl.texImage2D(gl.TEXTURE_2D,0,gl.R8,128,height,0,gl.RED,gl.UNSIGNED_BYTE,null);
+      selectedAt=edgeCount=-1;
+    }
+    function recolor(){
+      gl.bindTexture(gl.TEXTURE_2D,pigments);
+      gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,128,poses.length/512,gl.RGBA,gl.FLOAT,colors);
+    }
+    uploadGraph();
+    recolor();
     function showNeighbors(){
       if(selection<0||selectedAt===selection&&edgeCount===frame.links)return;
       selectedAt=selection;edgeCount=frame.links;
@@ -915,7 +1047,7 @@ function makeScene(canvas, graph, quality, force2D=false) {
       gl.bindTexture(gl.TEXTURE_2D,categories);
       gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,128,poses.length/512,gl.RED,gl.UNSIGNED_BYTE,influence);
     }
-    textures.push(random,positionMap,categories);
+    textures.push(random,positionMap,categories,pigments);
     let targets=[],w,h,high;
     function release(){
       for(const t of targets){gl.deleteTexture(t.tex);gl.deleteFramebuffer(t.fb);}
@@ -963,6 +1095,7 @@ function makeScene(canvas, graph, quality, force2D=false) {
       if(u.xyz)sampler('xyz',positionMap,0);
       if(u.selected)gl.uniform1f(u.selected,selection);
       if(u.categories)sampler('categories',categories,9);
+      if(u.pigments)sampler('pigments',pigments,8);
       if(u.grain)sampler('grain',random,1);
     }
     function points(vao,count){
@@ -1009,10 +1142,11 @@ function makeScene(canvas, graph, quality, force2D=false) {
       for(let k=0;k<4;k++)sampler('small'+k,targets[k+1].tex,k+2);
       sampler('atmo',targets[5].tex,6);triangle();
     }
-    return {resize,paint,release,mode:floatOK?'WebGL2 HDR':'WebGL2 LDR'};
+    return {resize,paint,release,uploadGraph,recolor,mode:floatOK?'WebGL2 HDR':'WebGL2 LDR'};
   }
   const gl=force2D ? null : canvas.getContext('webgl2',{alpha:false,antialias:false,depth:false,stencil:false});
-  let engine,previousSize;
+  let engine,previousSize,overlay,bufferSeed;
+  setGraph(graph);
   function resize(nextQuality) {
     const w=canvas.clientWidth||800,h=canvas.clientHeight||600;
     const size=[w,h,nextQuality,canvas.ownerDocument.defaultView.devicePixelRatio].join('/');
@@ -1025,18 +1159,43 @@ function makeScene(canvas, graph, quality, force2D=false) {
     const scale=min(nextQuality==='high'?2:1, (nextQuality==='high'?1920:1080)/max(w,h),
       canvas.ownerDocument.defaultView.devicePixelRatio || 1);
     canvas.width=max(16,Math.round(w*scale)); canvas.height=max(16,Math.round(h*scale));
+    if(overlay){overlay.width=canvas.width;overlay.height=canvas.height;}
     track.clear();
     engine.resize(nextQuality);
   }
   function dispose() {
     if(gl && !gl.isContextLost()){
-      engine?.release();
+      engine?.release?.();
       gl.getExtension('WEBGL_lose_context')?.loseContext();
     }
+    overlay?.remove();
     canvas.width=canvas.height=1;
   }
+  function contextLost(nextQuality){
+    if(overlay)return;
+    overlay=element(canvas.parentElement,'canvas','scene');
+    overlay.classList.add('bt-backup');
+    canvas.after(overlay);
+    engine=basic(overlay);
+    previousSize=null;
+    resize(nextQuality);
+  }
+  function contextRestored(nextQuality){
+    if(!overlay || gl.isContextLost())return;
+    const fallback=engine;
+    try {
+      engine=gpu(canvas,gl);
+      previousSize=null;
+      resize(nextQuality);
+      overlay.remove();
+      overlay=null;
+    } catch {
+      if(engine!==fallback)engine.release();
+      engine=fallback;
+    }
+  }
   try {
-    engine=gl?gpu(canvas,gl):basic();
+    engine=gl?gpu(canvas,gl):basic(canvas);
     resize(quality);
   } catch(error) {
     dispose();
@@ -1048,7 +1207,8 @@ function makeScene(canvas, graph, quality, force2D=false) {
     engine.paint(view);
     return frame;
   }
-  return {paint,pick,orbit,resize,dispose,mode:engine.mode,
+  return {paint,pick,orbit,resize,dispose,setColors,setGraph,contextLost,contextRestored,
+    get mode(){return engine.mode;},
     reset(){angles=null;zoom=1;},
     select(i){selection=i;},
     screenPoint(i){return project(i)?.map(x=>x*canvas.clientHeight/H);}
@@ -1056,15 +1216,35 @@ function makeScene(canvas, graph, quality, force2D=false) {
 }
 
 // src/player.js
-function translator(settings, doc) {
-  const uk = settings.language==='uk' || (settings.language==='auto' && /^uk\b/i.test(doc.documentElement.lang));
-  return (en,ua)=>uk ? ua : en;
+function appLanguage(){
+  const {getLanguage,moment}=require('obsidian');
+  for(const read of [()=>getLanguage?.(),()=>moment?.locale?.(),()=>localStorage.getItem('language')]){
+    try {
+      const language=read();
+      if(typeof language==='string' && language.trim())return language;
+    } catch { /* Older hosts and restricted storage can lack these APIs. */ }
+  }
+  return 'en';
+}
+function translator(settings) {
+  const language=settings.language==='auto'?appLanguage():settings.language;
+  return (en,ua)=>/^uk(?:[-_]|$)/i.test(language)?ua:en;
+}
+function empty(el){
+  if(el.empty)el.empty();
+  else el.replaceChildren();
 }
 function element(parent, tag, cls, text) {
-  const el=parent.ownerDocument.createElement(tag);
-  if(cls)el.className='bt-'+cls;
+  const name=cls?'bt-'+cls:'';
+  let el;
+  if(tag==='div' && parent.createDiv)el=parent.createDiv(name?{cls:name}:{});
+  else if(parent.createEl)el=parent.createEl(tag,name?{cls:name}:{});
+  else {
+    el=parent.ownerDocument.createElement(tag);
+    if(name)el.className=name;
+    parent.append(el);
+  }
   if(text!==undefined)el.textContent=text;
-  parent.append(el);
   return el;
 }
 function label(el,name) {
@@ -1075,7 +1255,7 @@ function formatTime(seconds) {
   return Math.floor(seconds/60)+':'+String(Math.floor(seconds%60)).padStart(2,'0');
 }
 function createPlayer(root, graph, settings, openNote, previous={}, force2D=false) {
-  const doc=root.ownerDocument, win=doc.defaultView, tr=translator(settings,doc);
+  const doc=root.ownerDocument, win=doc.defaultView, tr=translator(settings);
   const duration=settings.duration;
   const months=tr('January February March April May June July August September October November December',
     'Січень Лютий Березень Квітень Травень Червень Липень Серпень Вересень Жовтень Листопад Грудень').split(' ');
@@ -1083,7 +1263,7 @@ function createPlayer(root, graph, settings, openNote, previous={}, force2D=fals
   let last=0, raf=0, drag=null, hover=null, disposed=false, selected=-1, slow=0;
   let choice=previous.choice ?? settings.quality;
   let quality=choice==='auto' ? (graph.nodes.length>3500?'low':'high') : choice;
-  root.replaceChildren();
+  empty(root);
   let canvas=element(root,'canvas','scene');
   let scene;
   try {
@@ -1093,7 +1273,7 @@ function createPlayer(root, graph, settings, openNote, previous={}, force2D=fals
     canvas=element(root,'canvas','scene');
     scene=makeScene(canvas,graph,'low',true);
   }
-  const fallback=scene.mode==='Canvas 2D';
+  let fallback=scene.mode==='Canvas 2D';
   canvas.setAttribute('aria-label',tr('Drag to orbit, scroll to zoom, click a note to open it','Тягніть для обертання, прокручуйте для масштабу, натисніть на нотатку, щоб відкрити її'));
   const info=element(root,'div','info');
   const year=element(info,'div','year');
@@ -1123,32 +1303,43 @@ function createPlayer(root, graph, settings, openNote, previous={}, force2D=fals
   cameraMode(false);
   const select=element(tools,'select','quality');
   label(select,tr('Quality','Якість'));
-  for(const [key,name] of Object.entries(fallback ? {low:'Canvas 2D'} :
-    {auto:tr('Auto','Авто'), high:tr('High','Висока'), low:tr('Low','Низька')})) {
-    element(select,'option',null,name).value=key;
+  function updateQualityMenu(){
+    fallback=scene.mode==='Canvas 2D';
+    empty(select);
+    for(const [key,name] of Object.entries(fallback ? {low:'Canvas 2D'} :
+      {auto:tr('Auto','Авто'), high:tr('High','Висока'), low:tr('Low','Низька')})) {
+      element(select,'option',null,name).value=key;
+    }
+    select.disabled=fallback;
+    select.value=fallback?'low':choice;
   }
-  select.disabled=fallback;
-  select.value=fallback?'low':choice;
+  updateQualityMenu();
   const legend=element(root,'div','legend');
   const heading=button(legend,'heading',tr('Toggle legend','Показати або сховати легенду'),'chevron-down');
   element(heading,'span',null,settings.groupBy==='tag'?tr('Tags','Теги'):tr('Folders','Папки'));
   const entries=element(legend,'div','entries');
-  const items=graph.groups.map((g,i)=>{
-    const name=g.name==='(root)'?tr('(root)','(корінь)'):g.name==='(untagged)'?tr('(untagged)','(без тегу)'):g.name;
-    const b=button(entries,'group',name);
-    b.setAttribute('aria-pressed','false');
-    element(b,'i','dot').style.setProperty('--bt-dot',g.color);
-    element(b,'span',null,name);
-    element(b,'small',null,g.size);
-    b.onclick=()=>{
-      selected=selected===i?-1:i;
-      scene.select(selected);
-      entries.classList.toggle('bt-filtered',selected>=0);
-      items.forEach((item,j)=>item.setAttribute('aria-pressed',String(j===selected)));
-      draw();
-    };
-    return b;
-  });
+  let items;
+  function refreshLegend(){
+    empty(entries);
+    entries.classList.toggle('bt-filtered',selected>=0);
+    items=graph.groups.map((g,i)=>{
+      const name=g.name==='(root)'?tr('(root)','(корінь)'):g.name==='(untagged)'?tr('(untagged)','(без тегу)'):g.name;
+      const b=button(entries,'group',name);
+      b.setAttribute('aria-pressed',String(selected===i));
+      element(b,'i','dot').style.setProperty('--bt-dot',g.color);
+      element(b,'span',null,name);
+      element(b,'small',null,g.size);
+      b.onclick=()=>{
+        selected=selected===i?-1:i;
+        scene.select(selected);
+        entries.classList.toggle('bt-filtered',selected>=0);
+        items.forEach((item,j)=>item.setAttribute('aria-pressed',String(j===selected)));
+        draw();
+      };
+      return b;
+    });
+  }
+  refreshLegend();
   const key=element(legend,'div','key');
   element(key,'i','dot');
   element(key,'span',null,tr('≈ approximate date','≈ приблизна дата'));
@@ -1172,7 +1363,7 @@ function createPlayer(root, graph, settings, openNote, previous={}, force2D=fals
   const elapsed=element(clock,'b');
   element(clock,'span',null,' / '+formatTime(duration));
   function markTrack() {
-    ticks.replaceChildren();bars.replaceChildren();
+    empty(ticks);empty(bars);
     const length=track.clientWidth || 600;
     // Keep the start and favor labels at the beginning of longer year segments.
     const years=graph.months.filter(m=>!m.t || !m.index);
@@ -1238,7 +1429,7 @@ function createPlayer(root, graph, settings, openNote, previous={}, force2D=fals
   function tick(now) {
     if(!visible || disposed || !playing)return;
     // A queued animation frame may run before the observers report a hidden tab.
-    if(doc.hidden || !root.getClientRects().length){visibility();return;}
+    if(doc.hidden || !root.getClientRects().length){setVisible(false);return;}
     const dt=last?now-last:0;
     last=now;
     if(choice==='auto' && quality==='high' && !fallback){
@@ -1293,43 +1484,64 @@ function createPlayer(root, graph, settings, openNote, previous={}, force2D=fals
     e.preventDefault();
     scene.orbit(0,0,e.deltaY*(e.deltaMode===1?18:1));cameraMode(true);draw();
   };
-  function visibility() {
-    if(disposed)return;
-    const show=!doc.hidden && intersecting && !!root.getClientRects().length && root.clientWidth>0 && root.clientHeight>0;
-    if(show===visible)return;
+  function setVisible(show) {
+    if(disposed || show===visible)return;
     visible=show;
     play(playing);
-    if(show)draw();
+    if(show)resize();
   }
-  const resize=new win.ResizeObserver(()=>{
-    if(disposed)return;
-    visibility();
-    if(visible){scene.resize(quality);markTrack();draw();}
-  });
-  resize.observe(root);
-  const observer=new win.IntersectionObserver(([entry])=>{intersecting=entry.isIntersecting;visibility();});
-  observer.observe(root);
-  doc.addEventListener('visibilitychange',visibility);
+  function resize(){
+    if(!disposed && visible){scene.resize(quality);markTrack();draw();}
+  }
   function close() {
     if(disposed)return;
     disposed=true;
     win.cancelAnimationFrame(raf);
-    observer.disconnect();resize.disconnect();
-    doc.removeEventListener('visibilitychange',visibility);
     canvas.removeEventListener('webglcontextlost',contextLost);
+    canvas.removeEventListener('webglcontextrestored',contextRestored);
     scene.dispose();
-    root.replaceChildren();
+    empty(root);
   }
-  const player={scene,close,state:()=>({time,playing,choice,visible})};
+  function setGraph(next){
+    const highlighted=graph.groups[selected]?.name;
+    graph=next;
+    selected=graph.groups.findIndex(g=>g.name===highlighted);
+    scene.select(selected);
+    scene.setGraph(graph);
+    if(choice==='auto' && graph.nodes.length>3500 && quality!=='low'){
+      quality='low';
+      scene.resize(quality);
+    }
+    refreshLegend();
+    markTrack();
+    draw();
+  }
+  function recolor(overrides){
+    const groups=graph.groups.map((g,i)=>({
+      ...g, color:validColor(overrides[g.name])?overrides[g.name]:palette(i)
+    }));
+    graph={...graph,groups};
+    items.forEach((b,i)=>b.querySelector('.bt-dot').style.setProperty('--bt-dot',groups[i].color));
+    scene.setColors(groups);
+    draw();
+  }
+  const player={scene,close,setGraph,recolor,setVisible,resize,state:()=>({time,playing,choice,visible})};
   function contextLost(e){
     e.preventDefault();
     if(disposed)return;
-    close();
-    Object.assign(player,createPlayer(root,graph,settings,openNote,{time,choice},true));
+    scene.contextLost(quality);
+    updateQualityMenu();
+    draw();
+  }
+  function contextRestored(){
+    if(disposed)return;
+    scene.contextRestored(quality);
+    updateQualityMenu();
+    draw();
   }
   canvas.addEventListener('webglcontextlost',contextLost);
+  canvas.addEventListener('webglcontextrestored',contextRestored);
   play(!!previous.playing);
-  visibility();
   return player;
 }
 
@@ -1344,16 +1556,58 @@ class TimelapseView extends ItemView {
   }
   getViewType(){return VIEW_TYPE;}
   getDisplayText(){return 'Brain timelapse';}
-  async onOpen(){
+  async onOpen(){this.initializeTimelapse(this.plugin);}
+  initializeTimelapse(plugin){
+    this.stop();
+    this.plugin=plugin;
+    this.fingerprint=null;
+    this.seen=-1;
+    this.visible=false;
+    empty(this.contentEl);
     this.root=element(this.contentEl,'div','view');
     this.contentEl.classList.add('bt-host');
-    this.message(this.plugin.tr('Mapping notes…','Побудова графа…'));
-    this.plugin.refresh();
+    this.message(plugin.tr('Mapping notes…','Побудова графа…'));
+    // Observe the view even while it has only a loading or empty message.
+    const doc=this.root.ownerDocument,win=doc.defaultView;
+    let intersecting=true;
+    const sync=()=>{
+      if(!this.root || this.plugin!==plugin || plugin.closed)return;
+      const visible=intersecting && !doc.hidden && !!this.root.getClientRects().length &&
+        this.root.clientWidth>0 && this.root.clientHeight>0;
+      this.player?.setVisible(visible);
+      if(visible===this.visible)return;
+      this.visible=visible;
+      plugin.visibilityChanged();
+    };
+    const observer=new win.IntersectionObserver(([entry])=>{intersecting=entry.isIntersecting;sync();});
+    const resize=new win.ResizeObserver(()=>{sync();if(this.visible)this.player?.resize();});
+    observer.observe(this.root);
+    resize.observe(this.root);
+    doc.addEventListener('visibilitychange',sync);
+    this.disconnect=()=>{
+      resize.disconnect();
+      observer.disconnect();
+      doc.removeEventListener('visibilitychange',sync);
+    };
+    sync();
+    // Some hosts attach leaf.view only after onOpen returns.
+    queueMicrotask(()=>{if(this.visible && this.plugin===plugin)plugin.visibilityChanged();});
+  }
+  stop(){
+    this.disconnect?.();
+    this.disconnect=null;
+    this.player?.close();
+    this.player=null;
+    this.visible=false;
+  }
+  suspend(){
+    this.stop();
+    if(this.root)this.message(this.plugin.tr('Brain timelapse is disabled.','Brain timelapse вимкнено.'));
   }
   message(text){
     this.player?.close();
     this.player=null;
-    this.root.replaceChildren();
+    empty(this.root);
     element(this.root,'div','message',text);
   }
   show(graph) {
@@ -1363,22 +1617,29 @@ class TimelapseView extends ItemView {
         'Немає нотаток Markdown для показу. Перевірте виключені папки.'));
       return;
     }
+    const settings=this.plugin.settings;
+    const ui=[settings.language,settings.groupBy,settings.quality,settings.duration].join('/');
+    if(this.player && this.ui===ui){
+      this.player.setGraph(graph);
+      return;
+    }
+    this.ui=ui;
     const state=this.player?.state();
-    if(state && this.lastQuality!==this.plugin.settings.quality)delete state.choice;
-    this.lastQuality=this.plugin.settings.quality;
+    if(state && this.lastQuality!==settings.quality)delete state.choice;
+    this.lastQuality=settings.quality;
     this.player?.close();
-    this.player=createPlayer(this.root,graph,this.plugin.settings,path=>{
+    this.player=createPlayer(this.root,graph,settings,path=>{
       const file=this.app.vault.getAbstractFileByPath(path);
       if(file instanceof TFile)void this.app.workspace.getLeaf('tab').openFile(file);
     },state);
+    this.player.setVisible(this.visible);
   }
   async onClose(){
-    this.player?.close();
-    this.player=null;
+    this.stop();
     this.contentEl.classList.remove('bt-host');
-    this.contentEl.replaceChildren();
+    empty(this.contentEl);
     this.root=null;
-    if(!this.plugin.views().length)this.plugin.stopWork();
+    this.plugin.visibilityChanged();
   }
 }
 
@@ -1386,7 +1647,7 @@ class TimelapseSettings extends PluginSettingTab {
   constructor(app,plugin){super(app,plugin);this.plugin=plugin;}
   display() {
     const p=this.plugin, s=p.settings, tr=p.tr, el=this.containerEl;
-    el.replaceChildren();
+    empty(el);
     const row=name=>new Setting(el).setName(name);
     const dropdownRow=(key,name,options)=>{
       row(name).addDropdown(d=>d.addOptions(options).setValue(s[key]).onChange(value=>{
@@ -1444,15 +1705,25 @@ class TimelapseSettings extends PluginSettingTab {
 
 class BrainTimelapse extends Plugin {
   async onload() {
+    this.closed=false;
+    this.ready=false;
+    this.resolved=false;
+    this.revision=0;
+    this.layoutVersion=0;
+    this.full=false;
+    // Resolution can finish before layout readiness, including during loadData.
+    this.registerEvent(this.app.metadataCache.on('resolved',()=>{
+      this.resolved=true;
+      this.refresh();
+    }));
     const data=await this.loadData() || {};
     this.settings={...DEFAULTS,...data.settings};
     for(const key of ['keys','excluded'])if(typeof this.settings[key]!=='string')this.settings[key]=DEFAULTS[key];
     if(!Number.isInteger(this.settings.duration)||this.settings.duration<1||this.settings.duration>3600)this.settings.duration=60;
     if(!this.settings.colors || typeof this.settings.colors!=='object')this.settings.colors={};
     this.positions=data.positions && typeof data.positions==='object'?data.positions:{};
-    this.closed=false;this.ready=false;
     this.memo=new WeakMap();
-    this.tr=translator(this.settings,document);
+    this.tr=translator(this.settings);
     this.registerView(VIEW_TYPE,leaf=>new TimelapseView(leaf,this));
     const open=()=>this.openGraph();
     const name=this.tr('Open graph timelapse','Відкрити таймлапс графа');
@@ -1463,29 +1734,41 @@ class BrainTimelapse extends Plugin {
       this.refresh(true);
     }});
     this.addSettingTab(new TimelapseSettings(this.app,this));
-    this.register(()=>{this.closed=true;this.stopWork();for(const view of this.views())view.player?.close();});
+    this.register(()=>{
+      this.closed=true;
+      this.stopWork();
+      if(this.colorTimer){
+        clearTimeout(this.colorTimer);
+        this.colorTimer=null;
+        this.persist();
+      }
+      for(const view of this.views())view.suspend();
+    });
     this.app.workspace.onLayoutReady(()=>{
       if(this.closed)return;
       const {vault,metadataCache}=this.app;
       const refresh=file=>{if(file)this.memo.delete(file);this.refresh();};
-      for(const type of ['create','modify'])this.registerEvent(vault.on(type,refresh));
+      this.registerEvent(vault.on('create',refresh));
       this.registerEvent(metadataCache.on('changed',refresh));
-      this.registerEvent(metadataCache.on('resolved',()=>this.refresh()));
       this.registerEvent(vault.on('rename',(file,oldPath)=>{
-        changePaths(this.positions,oldPath,file.path);
-        this.persist();refresh(file);
+        if(changePaths(this.positions,oldPath,file.path))this.persist();
+        refresh(file);
       }));
       this.registerEvent(vault.on('delete',file=>{
-        changePaths(this.positions,file.path,null);
-        this.persist();refresh(file);
+        if(changePaths(this.positions,file.path,null))this.persist();
+        refresh(file);
       }));
+      // A retained view can belong to a previous module instance after a reload.
+      for(const {view} of this.app.workspace.getLeavesOfType(VIEW_TYPE)){
+        if(view?.initializeTimelapse && (view.plugin!==this || !view.disconnect))view.initializeTimelapse(this);
+      }
       this.ready=true;
       this.refresh();
     });
   }
   views(){
     return this.app.workspace.getLeavesOfType(VIEW_TYPE).map(leaf=>leaf.view)
-      .filter(v=>v instanceof TimelapseView && v.root);
+      .filter(v=>v?.plugin===this && v.root && v.initializeTimelapse);
   }
   async openGraph(){
     const ws=this.app.workspace;
@@ -1499,7 +1782,16 @@ class BrainTimelapse extends Plugin {
   configure(key,value){
     const before=this.tr;
     this.settings={...this.settings,[key]:value};
-    this.tr=translator(this.settings,document);
+    if(key==='colors'){
+      clearTimeout(this.colorTimer);
+      this.colorTimer=setTimeout(()=>{
+        this.colorTimer=null;
+        for(const view of this.views())view.player?.recolor(this.settings.colors);
+        this.persist();
+      },150);
+      return;
+    }
+    this.tr=translator(this.settings);
     if(key==='language'){
       const translateCommand=(command,en,uk)=>{
         if(command)command.name=command.name.replace(before(en,uk),this.tr(en,uk));
@@ -1528,43 +1820,89 @@ class BrainTimelapse extends Plugin {
   }
   stopWork(){
     clearTimeout(this.timer);
+    this.timer=null;
     this.job?.abort();
     this.job=null;
   }
   refresh(full=false){
     this.stopWork();
     this.full ||= full;
-    if(!this.ready || this.closed)return;
-    this.timer=setTimeout(()=>this.rebuild(),full?0:280);
+    this.revision++;
+    this.visibilityChanged();
+  }
+  visibilityChanged(){
+    if(this.closed || !this.ready)return;
+    const visible=this.views().filter(v=>v.visible);
+    if(!visible.length){this.stopWork();return;}
+    if(this.job || this.timer || visible.every(v=>v.seen===this.revision))return;
+    this.timer=setTimeout(()=>{
+      this.timer=null;
+      void this.rebuild();
+    },this.full?0:280);
+  }
+  metadataReady(){
+    if(this.resolved)return true;
+    const {vault,metadataCache:cache}=this.app;
+    // A plugin enabled after indexing may never see that initial event.
+    // Require file metadata and completed resolution for every outgoing source.
+    const complete=vault.getMarkdownFiles().every(file=>{
+      const meta=cache.getFileCache(file);
+      if(!meta)return false;
+      const outgoing=meta.links?.length || meta.embeds?.length || meta.frontmatterLinks?.length;
+      if(!outgoing)return true;
+      return Object.keys(cache.resolvedLinks[file.path]||{}).length>0 ||
+        Object.keys(cache.unresolvedLinks?.[file.path]||{}).length>0;
+    });
+    if(complete)this.resolved=true;
+    return complete;
   }
   async rebuild(){
-    const views=this.views();
-    if(!views.length || this.closed)return;
+    if(this.closed || !this.ready || !this.views().some(v=>v.visible))return;
     const job=this.job=new AbortController();
     const signal=job.signal;
     try {
+      if(!this.metadataReady())return;
       const graph=await readGraph(this.app,this.settings,this.memo,()=>signal.aborted);
       if(!graph || signal.aborted)return;
-      const fingerprint=JSON.stringify([this.settings,graph.nodes,graph.edges]);
-      if(!this.full && views.every(v=>v.fingerprint===fingerprint))return;
+      const hash=graphHash(graph,this.settings);
+      const views=this.views().filter(v=>v.visible);
+      if(!views.length)return;
+      if(this.full)this.layoutVersion++;
+      const fingerprint=hash+'/'+this.layoutVersion;
+      if(views.every(v=>v.fingerprint===fingerprint)){
+        for(const view of views)view.seen=this.revision;
+        return;
+      }
       const positions=await layoutJob(graph,this.full?{}:this.positions,signal);
       if(!positions || signal.aborted)return;
       this.full=false;
-      this.positions=positions;
-      this.persist();
+      if(positions!==this.positions){
+        this.positions=positions;
+        this.persist();
+      }
       for(const n of graph.nodes)n.p=positions[n.path];
+      // The color debounce can finish while the worker is running.
+      graph.groups.forEach((g,i)=>{
+        const value=this.settings.colors[g.name];
+        g.color=validColor(value)?value:palette(i);
+      });
       for(const view of this.views()){
-        view.show(graph);
+        if(!view.visible)continue;
+        if(view.fingerprint!==fingerprint)view.show(graph);
         view.fingerprint=fingerprint;
+        view.seen=this.revision;
       }
     } catch(error) {
       if(signal.aborted)return;
       console.error('Brain timelapse',error);
       for(const view of this.views()){
+        if(!view.visible)continue;
         view.fingerprint=null;
         view.message(this.tr('Unable to build the graph. Try Recompute layout.',
           'Не вдалося побудувати граф. Спробуйте перерахувати розташування.'));
       }
+    } finally {
+      if(this.job===job)this.job=null;
     }
   }
 }

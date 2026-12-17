@@ -24,6 +24,25 @@ async function run(browser,folder,count,fallback=false) {
   await page.addStyleTag({path:'styles.css'});
   await page.addScriptTag({content:'const module={}; const api=('+mock.toString()+')(); const require=()=>api;\n'+fs.readFileSync('main.js','utf8')});
   await page.evaluate(async ({data,fallback})=>{
+    // Exercise the host DOM helpers as well as native DOM fallbacks.
+    if(!fallback){
+      HTMLElement.prototype.empty=function(){this.replaceChildren();};
+      HTMLElement.prototype.createEl=function(tag,options={}){
+        const el=this.ownerDocument.createElement(tag);
+        if(options.cls)el.classList.add(options.cls);
+        this.append(el);
+        return el;
+      };
+      HTMLElement.prototype.createDiv=function(opts){return this.createEl('div',opts);};
+    }
+    window.workerResponses=0;
+    const NativeWorker=window.Worker;
+    window.Worker=class extends NativeWorker {
+      constructor(...args){
+        super(...args);
+        this.addEventListener('message',()=>window.workerResponses++);
+      }
+    };
     if(fallback){
       const get=HTMLCanvasElement.prototype.getContext;
       HTMLCanvasElement.prototype.getContext=function(type,...args){return type==='webgl2'?null:get.call(this,type,...args);};
@@ -31,8 +50,9 @@ async function run(browser,folder,count,fallback=false) {
     const files=data.files.map(f=>new api.TFile(f.path,f.body,f.meta));
     const handlers=new Map();
     const on=(name,fn)=>{handlers.set(name,fn);return ()=>handlers.delete(name);};
+    window.reads=0;
     const app={
-      vault:{on,getMarkdownFiles:()=>files,getAbstractFileByPath:p=>files.find(f=>f.path===p),cachedRead:async f=>f.body},
+      vault:{on,getMarkdownFiles:()=>{window.reads++;return files;},getAbstractFileByPath:p=>files.find(f=>f.path===p),cachedRead:async f=>f.body},
       metadataCache:{on,getFileCache:f=>f.meta,resolvedLinks:data.resolvedLinks},
       workspace:{onLayoutReady:f=>f(),getLeavesOfType:()=>window.view?[leaf]:[],getLeaf:()=>leaf,revealLeaf:async()=>{}}
     };
@@ -47,8 +67,9 @@ async function run(browser,folder,count,fallback=false) {
   },{data:folder?fixtures(folder):stress(count),fallback});
   const wait=async fn=>{try{await page.waitForFunction(fn,null,{timeout:30000});}catch(e){throw Error(errors.join('\n')+'\n'+await page.locator('main').innerText()+' '+e.message);}};
   await wait(()=>window.view.player || document.querySelector('.bt-message')?.textContent.startsWith('No Markdown'));
-  assert.equal(await page.evaluate(()=>Object.keys(plugin.saved.positions).length),count);
+  assert.equal(await page.evaluate(()=>Object.keys(plugin.saved?.positions||{}).length),count);
   if(count){
+    assert.equal(await page.evaluate(()=>window.workerResponses),1);
     const mode=await page.evaluate(()=>view.player.scene.mode);
     console.log(folder||'Synthetic stress graph',mode,await page.locator('.bt-stats').innerText());
     assert.ok(fallback?mode==='Canvas 2D':mode.startsWith('WebGL2'),errors.join('\n'));
@@ -91,20 +112,54 @@ async function run(browser,folder,count,fallback=false) {
     await page.evaluate(()=>document.querySelector('main').style.display='none');
     await wait(()=>!view.player.state().visible);
     const paused=await page.evaluate(()=>view.player.state().time);
-    await page.waitForTimeout(300);
+    const before=await page.evaluate(()=>{
+      handlers.get('changed')();
+      return window.reads;
+    });
+    await page.waitForTimeout(420);
+    assert.equal(await page.evaluate(()=>window.reads),before);
     assert.equal(await page.evaluate(()=>view.player.state().time),paused);
     await page.evaluate(()=>document.querySelector('main').style.display='');
     await page.waitForFunction(t=>view.player.state().time>t,paused);
+    await page.waitForFunction(n=>window.reads>n,before);
     await page.locator('.bt-play').click();
     if(count===5){
+      await page.evaluate(()=>{
+        window.firstCanvas=document.querySelector('canvas');
+        window.firstScene=view.player.scene;
+        window.savedReads=window.reads;
+        window.savedWrites=plugin.writes;
+        for(const color of ['#ffcc11','#111111','#ffaa11'])plugin.configure('colors',{Atlas:color});
+      });
+      await wait(()=>document.querySelector('.bt-dot').style.getPropertyValue('--bt-dot')==='#ffaa11');
+      assert.ok(await page.evaluate(()=>window.firstScene===view.player.scene && document.querySelector('canvas')===window.firstCanvas &&
+        window.reads===window.savedReads && plugin.writes===window.savedWrites+1));
+      const themed=await page.evaluate(()=>{
+        const css=document.body.style;
+        css.setProperty('--background-primary','#ffffff');
+        css.setProperty('--background-secondary','#f0f0f0');
+        css.setProperty('--text-normal','#102030');
+        css.setProperty('--interactive-accent','#306090');
+        const style=s=>getComputedStyle(document.querySelector(s));
+        return [style('.bt-quality').color,style('.bt-play').backgroundColor,style('.bt-tooltip').backgroundColor,
+          style('.bt-legend').backgroundColor];
+      });
+      assert.deepEqual(themed.slice(0,3),['rgb(16, 32, 48)','rgb(48, 96, 144)','rgb(240, 240, 240)']);
+      assert.match(themed[3],/srgb 1 1 1|255, 255, 255/);
       await page.evaluate(()=>plugin.configure('language','uk'));
       await wait(()=>document.querySelector('.bt-key')?.textContent.includes('приблизна'));
       await page.evaluate(()=>{
+        window.firstCanvas=document.querySelector('canvas');
+        window.firstScene=view.player.scene;
+        window.startTime=view.player.state().time;
+        document.querySelector('.bt-play').click();
         const f=new api.TFile('New <b>note.md','',{frontmatter:{date:'2001-04-04'}});
         plugin.app.vault.getMarkdownFiles().push(f);
         handlers.get('create')(f);
       });
       await wait(()=>Object.keys(plugin.saved.positions).length===6);
+      assert.ok(await page.evaluate(()=>window.firstScene===view.player.scene && document.querySelector('canvas')===window.firstCanvas &&
+        view.player.state().time>=window.startTime && view.player.state().playing));
       await seek(60);
       const point=await page.evaluate(()=>view.player.scene.screenPoint(0));
       await page.mouse.move(point[0],point[1]);
@@ -120,9 +175,28 @@ async function run(browser,folder,count,fallback=false) {
       await page.evaluate(()=>plugin.commands['recompute-layout'].callback());
       await wait(()=>!plugin.full);
       if(!fallback){
-        await page.evaluate(()=>document.querySelector('canvas').getContext('webgl2').getExtension('WEBGL_lose_context').loseContext());
+        await page.evaluate(()=>{
+          window.loss=document.querySelector('canvas').getContext('webgl2').getExtension('WEBGL_lose_context');
+          window.lossTime=view.player.state().time;
+          loss.loseContext();
+        });
         await wait(()=>view.player.scene.mode==='Canvas 2D');
+        await page.evaluate(()=>loss.restoreContext());
+        await wait(()=>view.player.scene.mode.startsWith('WebGL2'));
+        assert.ok(await page.evaluate(()=>document.querySelector('canvas')===window.firstCanvas &&
+          !document.querySelector('.bt-backup') && view.player.state().time===window.lossTime));
       }
+      if(!fallback)assert.equal(await page.evaluate(()=>document.querySelector('canvas').getContext('webgl2').getError()),0);
+      await page.evaluate(async()=>{
+        const {app,saved}=plugin;
+        plugin.cleanups.reverse().forEach(fn=>fn());
+        window.plugin=new module.exports(app);
+        plugin.saved=saved;
+        await plugin.onload();
+      });
+      await wait(()=>view.player && view.player.state().visible);
+      assert.equal(await page.locator('.bt-scene').count(),1);
+      assert.equal(await page.locator('.bt-view').count(),1);
     }
   }
   await page.evaluate(async()=>{await view.onClose();plugin.cleanups.reverse().forEach(fn=>fn());});
