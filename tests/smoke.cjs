@@ -1,0 +1,83 @@
+const fs=require('node:fs');
+const assert=require('node:assert/strict');
+const api=require('./obsidian.cjs')();
+const fixtures=require('./fixtures.cjs');
+const source=fs.readFileSync('main.js','utf8');
+const {DEFAULTS,findDate,readGraph,solveLayout,changePaths,palette}=new Function('module','require',
+  source+'\nreturn {DEFAULTS,findDate,readGraph,solveLayout,changePaths,palette};')({},id=>{
+    assert.equal(id,'obsidian');return api;
+  });
+const today='2026-03-02';
+assert.equal(findDate('1999-12-12 2026-03-03 2025-02-29 2000_02_29',today),'2000-02-29');
+assert.equal(findDate('20240000/20230230 20230132 2024-01_01 1202002020',today),null);
+assert.equal(findDate(20260302,today),today);
+assert.equal(findDate(['bad','2019-03-05T05:10Z'],today),'2019-03-05');
+assert.equal(findDate('2001-02-01 2000-01-01',today,true),'2000-01-01');
+assert.equal(findDate('2017_12_24/20150304.md',today),'2017-12-24');
+assert.equal(new Set(Array.from({length:40},(_,i)=>palette(i))).size,40);
+
+const file=(path,body='',frontmatter={},tags=[])=>new api.TFile(path,body,{frontmatter,tags},new Date(2012,5,4).getTime());
+function host(files,resolvedLinks={}) {
+  return {vault:{getMarkdownFiles:()=>files,cachedRead:async f=>f.body},metadataCache:{resolvedLinks,getFileCache:f=>f.meta}};
+}
+async function smoke(){
+  const files=[
+    file('20160101.md','',{date:'2100-02-12',created:'2001-02-03',dates:['2010-03-03']},['#one','#two']),
+    file('A/a/2018_01_01.md','2005-01-01'),
+    file('B/b.md','---\nupdated: 2000-03-01\n---\n2023-02-03 and 2004-01-01'),
+    file('C.md'),file('nested/TEMPLATES/no.md'),file('_templates/no.md'),file('2020-05-01.md')
+  ];
+  const app=host(files,{
+    'C.md':{'C.md':1,'B/b.md':8,'_templates/no.md':1,'image.png':1},
+    'B/b.md':{'C.md':1,'20160101.md':2},
+    '20160101.md':{'C.md':4}
+  });
+  const g=await readGraph(app,DEFAULTS);
+  assert.deepEqual(g.nodes.map(n=>[n.date,n.approx]),[
+    ['2001-02-03',false],['2004-01-01',true],['2012-06-04',true],['2018-01-01',false],['2020-05-01',false]
+  ]);
+  assert.equal(g.nodes[0].group,'(root)');
+  assert.equal(g.nodes[3].sub,'a');
+  assert.equal(g.nodes[3].ring,true);
+  assert.deepEqual(g.edges,[[0,1],[0,2],[1,2]]);
+  assert.ok(g.nodes.every((n,i)=>n.t<58 && (!i || n.t>g.nodes[i-1].t)));
+  assert.ok(g.months[1].t>g.months[2].t-g.months[1].t);
+  const tags=await readGraph(app,{...DEFAULTS,keys:'dates,created',groupBy:'tag',colors:{'#one':'#ddeeff'}});
+  const tagged=tags.nodes.find(n=>n.group==='#one');
+  assert.equal(tagged.date,'2010-03-03');assert.equal(tagged.hex,'#ddeeff');
+  assert.ok(tags.nodes.some(n=>n.group==='(untagged)'));
+  const cached=solveLayout({...g,positions:{}});
+  assert.deepEqual(cached,solveLayout({...g,positions:{}}));
+  const next=solveLayout({...g,nodes:[...g.nodes,{path:'new.md',group:'(root)',degree:1,ring:false}],edges:[...g.edges,[0,5]],positions:cached});
+  for(const key in cached)assert.deepEqual(next[key],cached[key]);
+  assert.ok(Math.hypot(...next['new.md'].map((v,i)=>v-cached['20160101.md'][i]))<.35);
+  changePaths(next,'A','D');
+  assert.ok(next['D/a/2018_01_01.md']);assert.ok(!next['A/a/2018_01_01.md']);
+  changePaths(next,'D',null);assert.ok(!next['D/a/2018_01_01.md']);
+  for(const [name,count,links] of [['test-vault-empty',0,0],['test-vault-tiny',5,4],['test-vault',1500,3069]]){
+    const fixture=fixtures(name);
+    const graph=await readGraph(host(fixture.files.map(f=>new api.TFile(f.path,f.body,f.meta)),fixture.resolvedLinks),DEFAULTS);
+    assert.equal(graph.nodes.length,count);assert.equal(graph.edges.length,links);
+    if(count===1500){
+      assert.equal(graph.nodes.filter(n=>n.ring).length,360);
+      assert.ok(graph.nodes.filter(n=>n.approx).length>100);
+      assert.ok(graph.edges.filter(([,b])=>graph.nodes[b].date>='2025').length>2000);
+    }
+    const positions=solveLayout({...graph,positions:{}});
+    assert.equal(Object.keys(positions).length,count);
+    assert.ok(Object.values(positions).every(p=>p.every(Number.isFinite)));
+    assert.deepEqual(solveLayout({...graph,positions}),positions);
+  }
+  for(const size of [2000,10000]){
+    const nodes=Array.from({length:size},(_,i)=>({path:i+'.md',group:String(i%8),sub:String(i%17),degree:4,ring:false}));
+    const edges=nodes.flatMap((_,i)=>[[i,(i+8)%size],[i,(i+29)%size]]);
+    const start=performance.now();
+    const positions=solveLayout({nodes,edges,positions:{}});
+    const full=performance.now();
+    assert.ok(Object.values(positions).every(p=>p.every(Number.isFinite)));
+    assert.deepEqual(solveLayout({nodes,edges,positions}),positions);
+    console.log(size,'notes',edges.length,'edges, full',Math.round(full-start),'ms, cached with assertion',Math.round(performance.now()-full),'ms');
+  }
+  console.log('Smoke checks passed');
+}
+smoke().catch(e=>{console.error(e);process.exitCode=1;});

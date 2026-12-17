@@ -1,0 +1,75 @@
+# Brain timelapse
+
+Watch a vault grow from its earliest note to its current graph. This independent desktop plugin for Obsidian turns Markdown files into points of light and draws their links as the notes appear. Drag to orbit, scroll to zoom, or click a point to open the note in a new tab.
+
+![The final graph of 1,500 invented notes in eight folders, with the playback controls and date legend](docs/screenshots/overview.png)
+
+All three screenshots show invented data in an offline Chromium test host. The plugin runs inside a tab in Obsidian.
+
+## Install
+
+Requires Obsidian desktop 1.5.0 or later. [Інструкція українською](docs/INSTALL-uk.md)
+
+### Manual installation
+
+1. Download the three files from a release or use the included [0.1.0 bundle](release/0.1.0/).
+2. Create `<vault>/.obsidian/plugins/brain-timelapse/`. Copy `main.js`, `manifest.json`, and `styles.css` directly into it. If you use a custom configuration folder, substitute it for `.obsidian`.
+3. Reload Obsidian. Under **Settings → Community plugins**, allow community plugins if needed and enable **Brain timelapse**.
+4. Click the orbit icon in the ribbon or run **Open graph timelapse** from the command palette.
+
+### BRAT
+
+This option needs a published GitHub release. This checkout has no public repository URL yet. Once the owner publishes it, install and enable BRAT, use its **Add beta plugin** action, paste the repository URL, and add the plugin. Then enable **Brain timelapse** in Community plugins. BRAT handles downloads separately from the timelapse.
+
+## Explore the graph
+
+The tab opens paused on the completed graph. **Play** starts from the beginning. Drag the slider to pause at a point in history. Years with little activity pass quickly. Dense months get more time. The bars above the slider show monthly activity, including the number of connections of notes born that month.
+
+![A moment during playback with 320 synthetic notes and glowing links](docs/screenshots/growth.png)
+
+- Hover a point to see the note title. Click to open it. Dragging rotates the graph without opening a note.
+- Choose **Cinematic** to hold the camera still or **Reset view** to return to the moving camera. Select a group in the legend to highlight it and its links. Select it again to clear the highlight. Group totals cover the whole vault. The top counters follow playback.
+- Use the quality menu for this tab. **Auto** starts large graphs in low quality and reduces detail if playback slows. Without WebGL2 the view uses Canvas 2D with simpler lines and points.
+- With the graph open, changes to notes and links refresh the view. New notes start near existing linked neighbours when possible. **Recompute layout** rebuilds positions from scratch, useful after big changes to folders or links.
+
+![Free orbit with the Observatory folder highlighted on synthetic data](docs/screenshots/orbit.png)
+
+## How dates and links work
+
+The timeline reconstructs growth from today's notes and resolved links. It cannot recover deleted files, past edits, or the day a link was written. Each distinct pair appears when both endpoints exist in the timeline. Repeated links, opposite directions, links to attachments, unresolved targets and self-links do not add extra edges.
+
+Only valid calendar days from 2000-01-01 through today count. The first matching source wins.
+
+1. Frontmatter properties, in the order `date, created, date_created, dates, published`. Lists use the first valid entry.
+2. The first date in the folder path or filename. Recognized forms include `YYYY-MM-DD`, `YYYYMMDD` and `YYYY_MM_DD`.
+3. The earliest matching day in the body, which might describe another event.
+4. File creation time, which can change during copying or sync. If that is outside the range, the view uses today.
+
+Hollow points mark the two approximate sources. Exact here means the plugin found an explicit date in the properties or path.
+
+## Settings
+
+Open **Settings → Brain timelapse** to change the language (English by default, Ukrainian or automatic from the app language), duration (60 seconds by default, 1–3,600 seconds), quality, date properties, excluded folders and group colors. Separate properties and exclusions with commas. Folder names match at any depth, ignoring case. Paths with slashes are relative to the vault root. The defaults exclude `_templates` and `templates`.
+
+Groups use top-level folders, with root files in `(root)`. Switch to the first tag reported by Obsidian to group by tag, with a separate group for untagged files. Changing the grouping resets the layout. Second-level folders create smaller clusters. A group with at least 15% of the notes and fewer than 0.3 distinct incident links per note sits on an outer spiral. An internal link counts once for this calculation.
+
+## Privacy
+
+Processing stays local. The plugin makes no network requests and has no telemetry, ads, accounts, payment, remote assets, audio or self-updater. It reads Markdown files and metadata through Obsidian and never edits notes. It saves settings and positions keyed by vault-relative file paths in its own plugin data. **Paths can contain note titles.** Treat that data as private when syncing or sharing configuration. Note bodies and link lists are never saved in the cache. To clear all saved settings and positions, disable the plugin and remove only its `data.json`.
+
+## Development
+
+The checked-in plugin works without a build. To regenerate it from `src/`, use a recent Node.js version (tested with Node 22). No package installation is needed for the build or Node tests.
+
+```sh
+node scripts/build.mjs
+node --check main.js
+node scripts/make-test-vault.mjs
+node tests/smoke.cjs
+```
+
+The build also writes the three release assets to `release/0.1.0/`. The generator creates disposable `test-vault`, `test-vault-tiny` and `test-vault-empty` folders with the plugin enabled. Rerunning overwrites generated examples and their plugin configuration. Keep personal notes out of those folders.
+
+With an existing Playwright installation and its Chromium browser, run `PLAYWRIGHT_PATH=/path/to/node_modules/playwright node tests/browser.cjs`. The harness uses offline pages, refreshes the screenshots and tests synthetic graphs. See the [desktop checklist](docs/TEST-IN-OBSIDIAN.md), [test notes](docs/NOTES.md), [compliance review](docs/COMPLIANCE.md) and [third-party inventory](THIRD_PARTY.md).
+
+Released under the [MIT License](LICENSE).
