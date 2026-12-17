@@ -36,7 +36,7 @@ function label(el,name) {
 function formatTime(seconds) {
   return Math.floor(seconds/60)+':'+String(Math.floor(seconds%60)).padStart(2,'0');
 }
-function createPlayer(root, graph, settings, openNote, previous={}, changeStyle) {
+function createPlayer(root, graph, settings, openNote, previous={}, changeStyle, openExport) {
   const doc=root.ownerDocument, win=doc.defaultView, tr=translator(settings);
   const {duration,style}=settings;
   const planar=planarStyle(style);
@@ -110,6 +110,10 @@ function createPlayer(root, graph, settings, openNote, previous={}, changeStyle)
     select.value=fallback?'low':choice;
   }
   updateQualityMenu();
+  const exportLabel=tr('Export video','Експорт відео');
+  const exportButton=button(tools,'export',exportLabel,'download');
+  element(exportButton,'span',null,exportLabel);
+  exportButton.onclick=openExport;
   const legend=element(root,'div','legend');
   const heading=button(legend,'heading',tr('Toggle legend','Показати або сховати легенду'),'chevron-down');
   element(heading,'span',null,settings.groupBy==='tag'?tr('Tags','Теги'):tr('Folders','Папки'));
@@ -366,7 +370,7 @@ function createPlayer(root, graph, settings, openNote, previous={}, changeStyle)
   const themeObserver=planar?new win.MutationObserver(refreshTheme):null;
   themeObserver?.observe(doc.body,{attributes:true,attributeFilter:['class','style']});
   themeObserver?.observe(doc.documentElement,{attributes:true,attributeFilter:['class','style']});
-  const player={scene,close,seek,setGraph,recolor,setVisible,resize,refreshTheme,get graph(){return graph;},
+  const player={scene,style,close,seek,pause:()=>play(false),setGraph,recolor,setVisible,resize,refreshTheme,get graph(){return graph;},
     state:()=>({time,playing,choice,visible,highlighted:graph.groups[selected]?.name})};
   function contextLost(e){
     e.preventDefault();

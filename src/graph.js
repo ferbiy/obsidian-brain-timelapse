@@ -1,4 +1,4 @@
-const { Plugin, ItemView, PluginSettingTab, Setting, Notice, TFile, normalizePath, getAllTags, setIcon } = require('obsidian');
+const { Plugin, Modal, ItemView, PluginSettingTab, Setting, Notice, TFile, normalizePath, getAllTags, setIcon } = require('obsidian');
 const DEFAULTS = {
   keys: 'date, created, date_created, dates, published',
   excluded: '_templates, templates', groupBy: 'folder', language: 'en',

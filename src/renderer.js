@@ -1,11 +1,11 @@
 // Adapted from the supplied WebGL2 scene. Every instance owns its canvas and GPU state.
-function makeScene(canvas, graph, quality, style, force2D=false) {
-  if(style==='flat')return makeFlatScene(canvas,graph,quality);
+function makeScene(canvas, graph, quality, style, force2D=false, exportSize=null) {
+  if(style==='flat')return makeFlatScene(canvas,graph,quality,exportSize);
   const planar=planarStyle(style),stars=style==='constellation',quiet=style!=='wow';
   let panX=0,panY=0;
   let edges,events,poses,colors,sample,spacing,bounds;
   const H=1080, focal=1530, TAU=2*Math.PI;
-  let W,ox,oy,pad,selection=-1,angles=null,zoom=1,view;
+  let W,ox,oy,pad,selection=-1,angles=null,zoom=1,view,frozen;
   const {sin,cos,sqrt,max,min,pow}=Math;
   const mix=(x,y,k)=>x+(y-x)*k;
   const mul=(v,s)=>v.map(x=>x*s),add=(v,w)=>v.map((x,j)=>x+w[j]);
@@ -74,6 +74,7 @@ function makeScene(canvas, graph, quality, style, force2D=false) {
     return [.22*sin(t*speed),.16*cos(t*speed+.6),.047*sin(t*speed*1.1)];
   };
   function camera(t) {
+    if(frozen)return frozen.view;
     const r=basis(planar?[0,0,0]:angles||flight(t));
     if(angles)return {r,eye:angles.eye,focus:angles.eye[2]};
     const fit=min((W-pad)*.89/bounds.width,H*.71/bounds.height);
@@ -443,12 +444,12 @@ function makeScene(canvas, graph, quality, style, force2D=false) {
     previousSize=size;
     quality=nextQuality;
     W=H*w/h;
-    pad=w>640 ? min(W*.29,260*H/h) : 0;
+    pad=exportSize?exportSize.pad:w>640 ? min(W*.29,260*H/h) : 0;
     ox=(W+pad)/2;
     oy=H*(w>640?.48:.49);
-    const scale=min(nextQuality==='high'?2:1, (nextQuality==='high'?1920:1080)/max(w,h),
+    const scale=exportSize?exportSize.height/H:min(nextQuality==='high'?2:1, (nextQuality==='high'?1920:1080)/max(w,h),
       canvas.ownerDocument.defaultView.devicePixelRatio || 1);
-    canvas.width=max(16,Math.round(w*scale)); canvas.height=max(16,Math.round(h*scale));
+    canvas.width=exportSize?.width??max(16,Math.round(w*scale)); canvas.height=exportSize?.height??max(16,Math.round(h*scale));
     if(overlay){overlay.width=canvas.width;overlay.height=canvas.height;}
 
     engine.resize(nextQuality);
@@ -505,6 +506,17 @@ function makeScene(canvas, graph, quality, style, force2D=false) {
   }
   return {place,paint,pick,orbit,resize,dispose,setColors,setGraph,contextLost,contextRestored,
     get mode(){return engine.mode;},
+    cameraState(){return {kind:planar?'ink':'orbit',view,panX,panY};},
+    freeze(state,t){
+      frozen=null;panX=panY=0;
+      if(!state)return;
+      if(state.kind===(planar?'ink':'orbit')){
+        frozen=state;panX=state.panX;panY=state.panY;
+      }else{
+        place(t);frozen={view};
+      }
+    },
+    lost(){return gl?.isContextLost();},
     reset(){angles=null;zoom=1;panX=panY=0;},
     refreshTheme(){if(planar){previousSize=null;resize(quality);}},
     select(i){selection=i;},

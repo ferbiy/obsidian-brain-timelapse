@@ -48,6 +48,8 @@ async function run(browser,folder,count,fallback=false,compare=null) {
   page.on('pageerror',e=>{errors.push(String(e));console.error(e.message);});
   page.on('console',e=>{if(e.type()==='error'||e.text().includes('INVALID'))errors.push(e.text());});
   page.on('request',req=>{if(/^https?:/.test(req.url()))errors.push('Unexpected request');});
+  // A local file gives WebCodecs a secure context without any server.
+  if(compare?.needsCodecs)await page.goto(require('node:url').pathToFileURL('manifest.json').href);
   await page.setContent('<!doctype html><html lang="en"><style>body{margin:0}main{width:100vw;height:100vh}</style><main></main></html>');
   await page.addStyleTag({path:'styles.css'});
   await page.addScriptTag({content:'const module={}; const api=('+mock.toString()+')(); const require=()=>api;\n'+fs.readFileSync('main.js','utf8')});

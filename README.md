@@ -4,6 +4,19 @@
 
 Watch a vault grow from its earliest note to its current graph. This independent desktop plugin for Obsidian draws each Markdown note and its links as they appear. Choose from five styles, scroll to zoom, or click a point to open the note in a new tab.
 
+## Export a video
+
+Select **Export video** in the graph toolbar or run **Export timelapse as video** from the command palette. [Watch the three-second sample](docs/export/sample.webm) made with the plugin.
+
+![Export dialog with a preview of the synthetic vault and anonymized groups](docs/media/export.png)
+
+1. Choose an inclusive date range and a length in seconds. By default the video covers the full timeline. Selecting a shorter period keeps the notes that already existed at the start. Busy months still get more time.
+2. Choose 720p, 1080p or 4K at 30 or 60 fps. The 4K option requires sufficient graphics capacity. The current style is preselected. Use **Cinematic** to follow the growing graph or **Current view frozen** to hold the camera while the notes move. If you switch to a different camera type, the preview uses that style’s framing at the paused time.
+3. Review the [preview frame](docs/media/export-preview.png). **Share-safe** hides group names and note titles by default. You can also hide the entire legend, counters, date and timeline independently. To remove all year labels, hide both the date and the timeline.
+4. Select **Export video** to start. The progress bar shows the estimated time remaining. **Cancel** stops encoding. The default destination is a browser download. To save in the vault, explicitly check **Save into the vault** and choose a folder.
+
+The plugin renders each frame locally with WebCodecs. It produces a silent H.264 MP4 when the desktop encoder supports it and otherwise tries VP9 WebM. Available formats depend on your Obsidian desktop installer and hardware. Long, high-resolution videos need more memory and can take longer than their playback time.
+
 ## Watch the graph move
 
 New notes start near a linked neighbour or their group. As links appear, they pull nearby notes together. Groups shift to make room, and the camera follows the growing graph. Drag the slider back to the same moment to see the same layout.
@@ -43,7 +56,7 @@ Requires Obsidian desktop 1.5.0 or later. [Інструкція українсь
 
 ### BRAT
 
-This option needs a published GitHub release. This checkout has no public repository URL yet. Once the owner publishes it, install and enable BRAT, use its **Add beta plugin** action, paste the repository URL, and add the plugin. Then enable **Brain timelapse** in Community plugins. BRAT handles downloads separately from the timelapse.
+This option needs a published GitHub release. Install and enable BRAT, use its **Add beta plugin** action, paste the repository URL, and add the plugin. Then enable **Brain timelapse** in Community plugins. BRAT handles downloads separately from the timelapse.
 
 ## Explore the graph
 
@@ -75,6 +88,10 @@ Groups use top-level folders, with root files in `(root)`. Switch to the first t
 
 ## Privacy
 
+The graph and its animation are read-only. Exports contain only the graph and selected overlays. No hover tooltips, open notes or desktop windows are captured. Group names become numbered labels with the same colors by default. Clearing **Hide note titles** shows the newest note’s title. Even with names hidden, dates, counts and graph structure can reveal information. Check the preview before sharing.
+
+By default, the plugin passes the finished video to your desktop’s download handler. The app or system determines whether you see a save dialog. The only optional vault write outside plugin data is a new, timestamped video file, created only after you select a vault folder and start export. Existing files are never overwritten. The destination resets each time you open the dialog.
+
 Processing stays local. The plugin makes no network requests and has no telemetry, ads, accounts, payment, remote assets, audio or self-updater. It reads Markdown files and metadata through Obsidian and never edits notes. It saves settings and positions keyed by vault-relative file paths in its own plugin data. Each position includes the group name (folder or tag) and whether it belongs to the outer ring. Flat also saves each point’s radius. Both layouts store compressed motion keyframes and hashes of the inputs used to build them. **Paths can contain note titles.** Treat that data as private when syncing or sharing configuration. Note bodies and link lists are never saved in the cache. To clear all saved settings and positions, disable the plugin and remove only its `data.json`.
 
 ## Development
@@ -91,7 +108,7 @@ node tests/motion.cjs
 
 The build also writes the three release assets to `release/0.1.0/`. The generator creates disposable `test-vault`, `test-vault-tiny` and `test-vault-empty` folders with the plugin enabled. Rerunning overwrites generated examples and their plugin configuration. Keep personal notes out of those folders.
 
-With an existing Playwright installation and its Chromium browser, run the offline tests below. The first refreshes the three Classic screenshots. The second compares the same graph across all five styles and rebuilds the stills and labelled sheets in `docs/styles/`. Use `node tests/styles.cjs --flat` to refresh only the new Flat images and the before/after sheet. The original `flat-1.png` through `flat-3.png` are the fixed baseline. The motion check compares screenshots after seeking and measures projected overlaps and movement. The final script uses local FFmpeg to render the MP4 clips and GIF and saves the two stills.
+With an existing Playwright installation and its Chromium browser, run the offline tests below. The first refreshes the three Classic screenshots. The second compares the same graph across all five styles and rebuilds the stills and labelled sheets in `docs/styles/`. Use `node tests/styles.cjs --flat` to refresh only the new Flat images and the before/after sheet. The original `flat-1.png` through `flat-3.png` are the fixed baseline. The motion check compares screenshots after seeking and measures projected overlaps and movement. The documentation renderer uses local FFmpeg for the README motion clips and GIF. The export tests use `ffprobe` to verify the plugin’s video and exercise the MP4 muxer with a synthetic H.264 keyframe. The plugin itself uses neither tool. Set `TEST_4K=1` for the optional 4K download check on supported devices.
 
 ```sh
 export PLAYWRIGHT_PATH=/path/to/node_modules/playwright
@@ -99,6 +116,8 @@ node tests/browser.cjs
 node tests/styles.cjs
 node tests/motion-browser.cjs
 node tests/render-motion.cjs
+node tests/mux.cjs
+node tests/export.cjs
 ```
 
 See the [desktop checklist](docs/TEST-IN-OBSIDIAN.md), [test notes](docs/NOTES.md), [compliance review](docs/COMPLIANCE.md) and [third-party inventory](THIRD_PARTY.md).

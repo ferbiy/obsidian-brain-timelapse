@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Added local MP4 or WebM export with a date range, duration, resolution, frame rate, style, camera and privacy preview. Downloads are the default. Saving a new video in a vault folder requires an explicit selection.
+
 ## 0.1.0
 
 - Added an animated graph tab for desktop Obsidian with playback, seeking, orbit, zoom and note opening.

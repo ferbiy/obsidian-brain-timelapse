@@ -2,9 +2,17 @@
 
 The installable files are in `release/0.1.0/`. The CommonJS entry point is generated from readable source using only Node built-ins. The plugin reads live Markdown files and resolved links. Plugin data holds settings, path-keyed positions and separate compressed 3D and Flat keyframes.
 
+## Video export
+
+The [sample](export/sample.webm) was downloaded from the toolbar using the full 1,500-note synthetic timeline, Classic, cinematic camera and Share-safe settings. Offline Chromium used SwiftShader with accelerated video encoding disabled. WebCodecs reported no H.264 encoder here and selected VP9. `ffprobe -count_frames` decoded 90 frames at 1280 × 720, 30 fps, 3.000 seconds, **1,166,354 bytes**. The 720p run processed 23.62 frames/s. A separate 30-frame 1920 × 1080 run processed **11.50 frames/s** from the export click to the download event, including graph rendering, software encoding and muxing. The optional 4K run also decoded all 30 frames at 3840 × 2160 and processed 4.31 frames/s. The sample played and sought forward and backward in Chromium. Throughput varies with the device and style.
+
+The browser test recorded every text draw in the [preview](media/export-preview.png) and the sample. It found numbered groups on all 90 frames and no folder names or note titles. Unhiding the labels restored the real synthetic names. Hiding every overlay produced zero text draws. The test exercised the toolbar and command, previewed all five styles, rejected an inverted range, canceled an in-progress job and checked that a 60 fps Flat export wrote exactly one file to an explicitly chosen mock vault folder. Default downloads made zero vault writes.
+
+The MP4 check remuxed a known synthetic AVC keyframe three times and decoded all three frames with ffprobe. H.264 encoding in Electron, the native download flow, real vault writes and 4K performance remain desktop checks.
+
 ## Motion and cache measurements
 
-Each worker step adds a batch of notes and their available links to the previous positions. Short spring and collision passes let existing notes move. Playback uses cubic Hermite interpolation for the positions and framing, then separates projected discs before drawing and picking. The [Classic](motion/classic.mp4) and [Flat](motion/flat.mp4) clips show seconds 24–30 of the synthetic vault at 24 fps. The [README animation](media/hero.gif) is six seconds long at 960 × 600 and 4,519,314 bytes.
+Each worker step adds a batch of notes and their available links to the previous positions. Short spring and collision passes let existing notes move. Playback uses cubic Hermite interpolation for the positions and framing, then separates projected discs before drawing and picking. The [Classic](motion/classic.mp4) and [Flat](motion/flat.mp4) clips show seconds 24–30 of the synthetic vault at 24 fps. The [README animation](media/hero.gif) is six seconds long at 960 × 600 and 4,435,318 bytes.
 
 A cold run of `node tests/motion.cjs` measured the solver in Node, including key generation, relaxation and 16-bit base64 packing. The times exclude vault reads, worker startup, disk I/O and rendering. Sizes are UTF-8 bytes of each serialized motion cache, including frame keys and scales. Settings and the separate path-keyed position snapshots are additional.
 
@@ -33,4 +41,4 @@ At 8, 18, 30, 45 and 60 seconds, **0% of projected note pairs overlapped** in ea
 
 The view starts paused on the latest month. Calendar gaps get a small fixed share of playback. Births and new visible links share most of it. Links reflect the current vault, so historical link edit times cannot be recovered. Invalid creation times fall back to today. Ring density uses unique links touching a group, counting internal links once. Grouping changes reset the layout. Notes changing groups or ring eligibility are repositioned. Full rebuilds wait for a visible view. The first layout uses completed file and link caches or waits for the resolution event.
 
-The mock cannot establish desktop API compatibility, indexing behavior, theme interactions or real GPU smoothness. The coordinator has a [desktop checklist](TEST-IN-OBSIDIAN.md). Before public release, confirm rights to the supplied scene, replace the author placeholders in the license and manifest, rebuild and check directory name availability. No publication or upload was performed.
+The mock cannot establish desktop API compatibility, indexing behavior, theme interactions or real GPU smoothness. The coordinator has a [desktop checklist](TEST-IN-OBSIDIAN.md). Before directory submission, confirm rights to the supplied scene and check directory name availability. The export tests run locally and do not publish or upload files.

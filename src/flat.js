@@ -1,10 +1,10 @@
 // Orthographic playback. Rendering, picking and fit share CSS-pixel coordinates.
-function makeFlatScene(canvas,graph,quality){
+function makeFlatScene(canvas,graph,quality,output){
   const c=canvas.getContext('2d',{alpha:false,willReadFrequently:true}),root=canvas.parentElement;
   const win=canvas.ownerDocument.defaultView;
   const frame={t:0,count:0,links:0};
   let nodes,edges,groups,sample,spacing,rect,fit,scale,ox,oy,background,line,accent;
-  let panX=0,panY=0,zoom=1,selection=-1,hoverGroup=-1,hoverNode=-1;
+  let frozen,panX=0,panY=0,zoom=1,selection=-1,hoverGroup=-1,hoverNode=-1;
   function refreshTheme(){
     const css=win.getComputedStyle(canvas);
     const token=(name,fallback)=>css.getPropertyValue(name).trim()||fallback;
@@ -14,12 +14,17 @@ function makeFlatScene(canvas,graph,quality){
   }
   function resize(next){
     const w=canvas.clientWidth||800,h=canvas.clientHeight||600;
-    const density=Math.min(win.devicePixelRatio||1,next==='high'?2:1,2880/Math.max(w,h));
+    const density=output?output.height/1080:Math.min(win.devicePixelRatio||1,next==='high'?2:1,2880/Math.max(w,h));
     const width=Math.round(w*density),height=Math.round(h*density);
     if(canvas.width!==width || canvas.height!==height){
       canvas.width=width;canvas.height=height;
     }
     c.setTransform(width/w,0,0,height/h,0,0);
+    if(output){
+      rect={left:output.pad+48,right:w-48,top:45,bottom:h-100};
+      rect.w=rect.right-rect.left;rect.h=rect.bottom-rect.top;
+      return;
+    }
     const box=canvas.getBoundingClientRect();
     const area=cls=>root.querySelector('.bt-'+cls)?.getBoundingClientRect();
     const legend=area('legend'),info=area('info'),tools=area('tools'),controls=area('controls');
@@ -55,6 +60,12 @@ function makeFlatScene(canvas,graph,quality){
     scale=fit/zoom;
     ox=rect.left+rect.w/2+panX-bounds.x*scale;
     oy=rect.top+rect.h/2+panY-bounds.y*scale;
+    if(frozen){
+      const h=canvas.clientHeight;
+      scale=frozen.scale*h;
+      ox=(rect.left+rect.right)/2+frozen.dx*h;
+      oy=(rect.top+rect.bottom)/2+frozen.dy*h;
+    }
     for(let i=0;i<frame.count;i++){
       const n=nodes[i];
       spacing.x[i]=ox+bounds.coords[i*3]*scale;
@@ -146,6 +157,16 @@ function makeFlatScene(canvas,graph,quality){
   refreshTheme();
   setGraph(graph);
   return {
+    cameraState(){
+      const h=canvas.clientHeight;
+      return {kind:'flat',scale:scale/h,dx:(ox-(rect.left+rect.right)/2)/h,dy:(oy-(rect.top+rect.bottom)/2)/h};
+    },
+    freeze(state,t){
+      frozen=null;
+      if(!state)return;
+      if(state.kind==='flat')frozen=state;
+      else {place(t);frozen=this.cameraState();}
+    },
     mode:'Canvas 2D',place,paint,pick,setGraph,refreshTheme,
     resize(next){quality=next;resize(next);},
     setColors(next){groups=next;},

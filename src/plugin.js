@@ -46,6 +46,7 @@ class TimelapseView extends ItemView {
     queueMicrotask(()=>{if(this.visible && this.plugin===plugin)plugin.visibilityChanged();});
   }
   stop(){
+    this.exportDialog?.close();
     this.disconnect?.();
     this.disconnect=null;
     this.player?.close();
@@ -77,6 +78,7 @@ class TimelapseView extends ItemView {
   show(graph) {
     if(!this.root)return;
     if(!graph.nodes.length){
+      this.exportPending=false;
       this.message(this.plugin.tr('No Markdown notes to show. Check your excluded folders.',
         'Немає нотаток Markdown для показу. Перевірте виключені папки.'));
       return;
@@ -95,8 +97,21 @@ class TimelapseView extends ItemView {
     this.player=createPlayer(this.root,graph,settings,path=>{
       const file=this.app.vault.getAbstractFileByPath(path);
       if(file instanceof TFile)void this.app.workspace.getLeaf('tab').openFile(file);
-    },state,value=>this.plugin.configure('style',value));
+    },state,value=>this.plugin.configure('style',value),()=>this.openExport());
     this.player.setVisible(this.visible);
+    if(this.exportPending){this.exportPending=false;this.openExport();}
+  }
+  openExport(){
+    if(!this.player){
+      if(this.root?.querySelector('.bt-message') && this.fingerprint){
+        new Notice(this.plugin.tr('No notes to export.','Немає нотаток для експорту.'));
+      }else this.exportPending=true;
+      return;
+    }
+    if(this.exportDialog)return;
+    this.player.pause();
+    this.exportDialog=new ExportModal(this);
+    this.exportDialog.open();
   }
   async onClose(){
     this.stop();
@@ -197,6 +212,11 @@ class BrainTimelapse extends Plugin {
     const name=this.tr('Open graph timelapse','Відкрити таймлапс графа');
     this.ribbon=this.addRibbonIcon('orbit',name,open);
     this.openCommand=this.addCommand({id:'open-graph-timelapse',name,callback:open});
+    this.exportCommand=this.addCommand({id:'export-timelapse-as-video',
+      name:this.tr('Export timelapse as video','Експортувати таймлапс як відео'),callback:async()=>{
+        const leaf=await this.openGraph();
+        leaf.view?.openExport?.();
+      }});
     this.layoutCommand=this.addCommand({id:'recompute-layout',name:this.tr('Recompute layout','Перерахувати розташування'),callback:async()=>{
       await this.openGraph();
       this.refresh(true);
@@ -253,6 +273,7 @@ class BrainTimelapse extends Plugin {
       await leaf.setViewState({type:VIEW_TYPE,active:true});
     }
     await ws.revealLeaf(leaf);
+    return leaf;
   }
   configure(key,value){
     const before=this.tr;
@@ -282,6 +303,7 @@ class BrainTimelapse extends Plugin {
         if(command)command.name=command.name.replace(before(en,uk),this.tr(en,uk));
       };
       translateCommand(this.openCommand,'Open graph timelapse','Відкрити таймлапс графа');
+      translateCommand(this.exportCommand,'Export timelapse as video','Експортувати таймлапс як відео');
       translateCommand(this.layoutCommand,'Recompute layout','Перерахувати розташування');
       label(this.ribbon,this.tr('Open graph timelapse','Відкрити таймлапс графа'));
     }

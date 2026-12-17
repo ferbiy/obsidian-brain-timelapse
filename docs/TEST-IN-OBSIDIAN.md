@@ -25,6 +25,14 @@ Run on Obsidian desktop 1.5.0 and a current version. Record the app and installe
 6. In each style, check that the camera follows growing groups and links tug on existing notes. Pause at 26 seconds, jump forward and backward, then return to 26 seconds without changing the camera. The positions should match. Check for gaps between clusters and distinct points along the default camera path.
 7. Switch between Classic and Flat after adding a linked note. Verify that both `positions` and `flatPositions` in plugin data catch up on use, that a rename or deletion affects both, and that reopening Flat reuses its positions.
 
+## Video export
+
+1. Open **Export timelapse as video** with the graph closed, then try **Export video** from the toolbar. Check the default full range, paused view, current style and anonymized preview. Try Ukrainian, a narrow window and a detached tab.
+2. Set an inclusive range and three seconds. Compare a moving cinematic camera with a frozen view after orbiting or panning. Check both Flat and an orbiting style. Select a different export style and confirm the graph tab keeps its original style.
+3. Show synthetic names and titles, then apply **Share-safe**. Check the video for numbered groups in the same colors and no titles or tooltips. Hide each remaining overlay independently. Hide both date and axis to suppress all year labels.
+4. Export 720p and 1080p at 30 and 60 fps. Try 4K where offered. Record the encoder, desktop version, playback duration, frame count and whether a download prompt appeared. Play and seek in the result. Check that the default download leaves the vault unchanged.
+5. Cancel a long export, close the modal during another and unload the plugin during a third. Expect no partial file. On a disposable vault, explicitly choose a folder, export and verify one new video with unchanged Markdown hashes. Reopen the modal and check that downloads are the default again.
+
 ## Live changes and dates
 
 1. In the tiny vault create a root file named `2020_02_29 trial.md` with `date: 2018-03-04` in YAML, `2003-01-02` in its body and a link to an existing note. It should appear in March 2018 as a solid point near its neighbour. Remove the property to see February 2020.
